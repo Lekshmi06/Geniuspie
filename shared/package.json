@@ -10,10 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx tests/run-all.ts"
   },
-  "devDependencies": {
-    "typescript": "^5.7.3"
-  },
   "dependencies": {
+    "typescript": "^5.7.3",
     "zod": "^4.6.7"
   }
 }
