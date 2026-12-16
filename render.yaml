@@ -2,7 +2,7 @@ services:
   - type: web
     name: geniuspie-backend
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: npm ci && npm run build --workspace=shared && npm run build --workspace=backend
     startCommand: node backend/dist/index.js
     healthCheckPath: /api/v1/health
