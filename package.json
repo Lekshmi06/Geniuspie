@@ -1,0 +1,35 @@
+{
+  "name": "geniuspie",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GeniusPie - MERN Stack Monorepo",
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev:backend": "npm run dev --workspace=backend",
+    "dev:frontend": "npm run dev --workspace=frontend",
+    "build:backend": "npm run build --workspace=backend",
+    "build:frontend": "npm run build --workspace=frontend",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test:db": "npm run test:db --workspace=backend",
+    "test:shared": "npm run test --workspace=shared",
+    "test:user": "npm run test:user --workspace=backend",
+    "test:questions": "npm run test:questions --workspace=backend",
+    "test:session": "npm run test:session --workspace=backend",
+    "test:ai": "npm run test:ai --workspace=backend",
+    "test:results": "npm run test:results --workspace=backend",
+    "test:kg": "npm run test:kg --workspace=backend",
+    "test:matching": "npm run test:matching --workspace=backend",
+    "test:governance": "npm run test:governance --workspace=backend",
+    "test:frontend": "npm run test --workspace=frontend",
+    "test": "npm run test:shared && npm run test:user && npm run test:db && npm run test:questions && npm run test:session && npm run test:ai && npm run test:results && npm run test:kg && npm run test:matching && npm run test:governance && npm run test:frontend",
+    "seed:questions": "npm run seed:questions --workspace=backend"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
+}

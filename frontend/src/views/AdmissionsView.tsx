@@ -1,0 +1,368 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import type { UniversityProgramDTO } from '@geniuspie/shared';
+import { Search, ExternalLink, Sparkles, BookmarkPlus, RotateCcw } from 'lucide-react';
+import { fetchAdmissionsPrograms, addToTracker } from '../api/unified-os.api';
+import { detectCountryInQuery } from '../utils/countrySearch';
+
+const BASE_COUNTRY_OPTIONS = [
+  'India',
+  'Germany',
+  'Japan',
+  'Canada',
+  'USA',
+  'United Kingdom',
+  'France',
+  'Australia',
+  'Ireland',
+  'Netherlands',
+  'Sweden',
+  'Singapore'
+];
+
+interface AdmissionsViewProps {
+  initialSearch?: string;
+}
+
+const MONOGRAM_COLORS = [
+  'bg-indigo-600 text-white',
+  'bg-emerald-600 text-white',
+  'bg-amber-600 text-white',
+  'bg-slate-800 text-white'
+];
+
+export const AdmissionsView: React.FC<AdmissionsViewProps> = ({ initialSearch = '' }) => {
+  const [programs, setPrograms] = useState<UniversityProgramDTO[]>([]);
+  const [search, setSearch] = useState<string>(initialSearch);
+  const [country, setCountry] = useState<string>('');
+  const [degreeLevel, setDegreeLevel] = useState<string>('');
+  const [intakeFilter, setIntakeFilter] = useState<string>('');
+  const [nriOnly, setNriOnly] = useState<boolean>(false);
+  const [aiMode, setAiMode] = useState<'gemini' | 'rule-fallback' | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [savedMap, setSavedMap] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (initialSearch) setSearch(initialSearch);
+  }, [initialSearch]);
+
+  const loadPrograms = useCallback(
+    async (opts?: { live?: boolean; countryOverride?: string }) => {
+      setLoading(true);
+      setError(null);
+      const effectiveCountry =
+        opts?.countryOverride !== undefined ? opts.countryOverride : country;
+      try {
+        const res = await fetchAdmissionsPrograms({
+          q: search.trim() || undefined,
+          country: effectiveCountry || undefined,
+          degreeLevel: degreeLevel || undefined,
+          nriOnly: nriOnly ? true : undefined,
+          live: opts?.live
+        });
+        setPrograms(res.programs);
+        setAiMode(res.aiMode ?? null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load university programs.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [search, country, degreeLevel, nriOnly]
+  );
+
+  useEffect(() => {
+    loadPrograms();
+  }, [country, degreeLevel, nriOnly]);
+
+  const handleLiveSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const detected = detectCountryInQuery(search);
+    if (detected) {
+      setCountry(detected);
+      loadPrograms({ live: true, countryOverride: detected });
+    } else {
+      loadPrograms({ live: true });
+    }
+  };
+
+  const handleResetFilters = () => {
+    setCountry('');
+    setDegreeLevel('');
+    setIntakeFilter('');
+    setNriOnly(false);
+  };
+
+  const dynamicCountries = Array.from(
+    new Set([
+      ...BASE_COUNTRY_OPTIONS,
+      ...programs.map((p) => p.country).filter(Boolean),
+      ...(country ? [country] : [])
+    ])
+  ).sort();
+
+  const handleSaveToTracker = async (prog: UniversityProgramDTO) => {
+    try {
+      await addToTracker({
+        itemType: 'ADMISSION',
+        programId: prog.programCode,
+        programData: prog
+      });
+      setSavedMap((prev) => ({ ...prev, [prog.programCode]: true }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save program to tracker.');
+    }
+  };
+
+  const filtered = programs.filter((prog) => {
+    if (
+      intakeFilter &&
+      !prog.intakeMonths.some((m) => m.toLowerCase().includes(intakeFilter.toLowerCase()))
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const getMonogram = (name: string) =>
+    name
+      .split(' ')
+      .filter((w) => w.length > 2)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase())
+      .join('') || 'UN';
+
+  const renderSourceBadge = (source: string) => {
+    if (source === 'LIVE_WEB_GROUNDED') {
+      return (
+        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+          Live Web Verified
+        </span>
+      );
+    }
+    if (source === 'GEMINI_LIVE_KNOWLEDGE') {
+      return (
+        <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+          Live Gemini AI
+        </span>
+      );
+    }
+    return (
+      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold">
+        Verified KG
+      </span>
+    );
+  };
+
+  return (
+    <div className="space-y-6 max-w-7xl mx-auto">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
+              Global Admissions
+            </h2>
+            {aiMode === 'gemini' && (
+              <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold inline-flex items-center gap-1">
+                <Sparkles className="w-3 h-3" />
+                Live Gemini Active
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-slate-500">
+            Search live universities &amp; courses worldwide or explore Kerala NRI quotas (CUSAT, KAU).
+          </p>
+        </div>
+
+        <form onSubmit={handleLiveSearch} className="flex items-center gap-2 w-full lg:w-auto">
+          <div className="relative flex-1 lg:w-80">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="e.g., computer science universities in Germany..."
+              className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={loading}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{loading ? 'Searching...' : 'Search Live'}</span>
+          </button>
+        </form>
+      </div>
+
+      {/* Filters */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center gap-3 shadow-xs">
+        <select
+          value={country}
+          onChange={(e) => setCountry(e.target.value)}
+          aria-label="Filter by Country"
+          className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        >
+          <option value="">All Countries</option>
+          {dynamicCountries.map((c) => (
+            <option key={c} value={c}>
+              {c === 'India' ? 'India (Kerala)' : c}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={degreeLevel}
+          onChange={(e) => setDegreeLevel(e.target.value)}
+          aria-label="Degree Level"
+          className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        >
+          <option value="">All Degree Levels</option>
+          <option value="UG">Undergraduate (UG)</option>
+          <option value="PG">Postgraduate (PG)</option>
+        </select>
+
+        <select
+          value={intakeFilter}
+          onChange={(e) => setIntakeFilter(e.target.value)}
+          aria-label="Intake"
+          className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        >
+          <option value="">All Intakes</option>
+          <option value="July">July / August</option>
+          <option value="September">September</option>
+          <option value="October">October / April</option>
+        </select>
+
+        <label className="inline-flex items-center space-x-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={nriOnly}
+            onChange={(e) => setNriOnly(e.target.checked)}
+            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+          />
+          <span>NRI Quota Only</span>
+        </label>
+      </div>
+
+      {error && (
+        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="py-12 text-center text-sm text-slate-500">
+          Searching university programs...
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3 shadow-xs">
+          <p className="text-sm font-semibold text-slate-800">
+            No matching programs found for the current search and filter combination.
+          </p>
+          <p className="text-xs text-slate-500">
+            Try resetting your country or intake filters, or search with a broader keyword.
+          </p>
+          <button
+            type="button"
+            onClick={handleResetFilters}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Filters</span>
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {filtered.map((prog, idx) => (
+            <div
+              key={prog.programCode}
+              className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col justify-between space-y-5"
+            >
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div
+                    className={`w-16 h-16 rounded-2xl flex items-center justify-center text-lg font-extrabold shrink-0 shadow-xs ${
+                      MONOGRAM_COLORS[idx % MONOGRAM_COLORS.length]
+                    }`}
+                  >
+                    {getMonogram(prog.universityName)}
+                  </div>
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">
+                      {prog.degreeLevel}
+                    </span>
+                    {prog.nriQuotaAvailable && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-green-100 text-green-700 text-[11px] font-bold">
+                        NRI Quota
+                      </span>
+                    )}
+                    {renderSourceBadge(prog.source)}
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 leading-snug">
+                    {prog.universityName}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {prog.state ? `${prog.state}, ${prog.country}` : prog.country}
+                  </p>
+                </div>
+
+                <div className="bg-slate-50 rounded-xl p-4 space-y-2 text-xs border border-slate-100">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Program</span>
+                    <span className="font-semibold text-slate-800 text-right">
+                      {prog.programName}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Intakes</span>
+                    <span className="font-semibold text-slate-800 text-right">
+                      {prog.intakeMonths.join(', ') || 'Annual'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Tuition</span>
+                    <span className="font-bold text-indigo-700 text-right">
+                      {prog.tuitionFee.currency} {prog.tuitionFee.amount.toLocaleString()} /{' '}
+                      {prog.tuitionFee.period.replace('per_', '')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => handleSaveToTracker(prog)}
+                  className="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" />
+                  <span>{savedMap[prog.programCode] ? 'Saved' : 'Save to Tracker'}</span>
+                </button>
+
+                {prog.applicationUrl ? (
+                  <a
+                    href={prog.applicationUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
+                  >
+                    <span>Official Portal</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                ) : (
+                  <button className="py-2 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-bold">
+                    Requirements
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

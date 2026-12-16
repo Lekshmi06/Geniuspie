@@ -1,0 +1,255 @@
+import { Types } from 'mongoose';
+import {
+  createApplicationTrackerSchema,
+  trackerStatusSchema,
+  TrackerItemType,
+  TrackerStatus
+} from '@geniuspie/shared';
+import { ApplicationTracker, IApplicationTrackerDocument } from './application-tracker.model';
+import { Opportunity } from './opportunity.model';
+import { UniversityProgram } from './university-program.model';
+import { StudentProfile } from './student-profile.model';
+
+export class TrackerNotFoundError extends Error {
+  public readonly code = 'TRACKER_NOT_FOUND';
+  constructor(id: string) {
+    super(`Tracker record "${id}" not found.`);
+    this.name = 'TrackerNotFoundError';
+  }
+}
+
+export class TrackerValidationError extends Error {
+  public readonly code = 'VALIDATION_ERROR';
+  constructor(message: string) {
+    super(message);
+    this.name = 'TrackerValidationError';
+  }
+}
+
+export class MissingMandatoryDocumentsError extends Error {
+  public readonly code = 'MISSING_MANDATORY_DOCUMENTS';
+  public readonly missingDocuments: string[];
+  constructor(missingDocuments: string[]) {
+    super(
+      `Cannot move application to SUBMITTED. Missing mandatory documents: ${missingDocuments.join(', ')}`
+    );
+    this.name = 'MissingMandatoryDocumentsError';
+    this.missingDocuments = missingDocuments;
+  }
+}
+
+let legacyIndexChecked = false;
+async function ensureLegacyUniqueIndexDropped(): Promise<void> {
+  if (legacyIndexChecked) return;
+  legacyIndexChecked = true;
+  try {
+    await ApplicationTracker.collection.dropIndex('userId_1_opportunityId_1');
+  } catch {
+    // Ignore if index does not exist
+  }
+}
+
+export async function listTrackerItems(
+  userId: string
+): Promise<IApplicationTrackerDocument[]> {
+  return ApplicationTracker.find({ userId }).sort({ updatedAt: -1 });
+}
+
+export async function createOrGetTrackerItem(
+  userId: string,
+  input: {
+    itemType?: TrackerItemType;
+    opportunityId?: string;
+    programId?: string;
+    status?: TrackerStatus;
+    notes?: string;
+    opportunityData?: Record<string, unknown>;
+    programData?: Record<string, unknown>;
+  }
+): Promise<IApplicationTrackerDocument> {
+  await ensureLegacyUniqueIndexDropped();
+
+  const inferredType: TrackerItemType =
+    input.itemType || (input.programId && !input.opportunityId ? 'ADMISSION' : 'SCHOLARSHIP');
+
+  const parsed = createApplicationTrackerSchema.safeParse({
+    ...input,
+    itemType: inferredType,
+    userId
+  });
+  if (!parsed.success) {
+    throw new TrackerValidationError(parsed.error.issues.map((i) => i.message).join('; '));
+  }
+
+  const { itemType, opportunityId, programId, status, notes } = parsed.data;
+
+  if (
+    itemType === 'SCHOLARSHIP' &&
+    opportunityId &&
+    input.opportunityData &&
+    typeof input.opportunityData.title === 'string'
+  ) {
+    const code = opportunityId.toUpperCase();
+    await Opportunity.findOneAndUpdate(
+      { code },
+      {
+        $setOnInsert: {
+          schemaVersion: 1,
+          code,
+          source: String(input.opportunityData.source || 'LIVE_WEB_GROUNDED'),
+          lastVerifiedAt: new Date(),
+          status: 'ACTIVE',
+          level: input.opportunityData.level || 'UG',
+          type: input.opportunityData.type || 'SCHOLARSHIP',
+          title: input.opportunityData.title,
+          provider: String(input.opportunityData.provider || 'Official Provider'),
+          country: String(input.opportunityData.country || 'Global'),
+          state: input.opportunityData.state,
+          deadline: input.opportunityData.deadline,
+          applicationUrl: input.opportunityData.applicationUrl,
+          benefits: input.opportunityData.benefits || {
+            summary: 'Live discovered scholarship'
+          },
+          eligibilityCriteria: Array.isArray(input.opportunityData.eligibilityCriteria)
+            ? input.opportunityData.eligibilityCriteria
+            : [],
+          examRequirements: [],
+          documentRequirements: Array.isArray(input.opportunityData.documentRequirements)
+            ? input.opportunityData.documentRequirements
+            : [],
+          applicationSteps: [],
+          tags: Array.isArray(input.opportunityData.tags)
+            ? input.opportunityData.tags
+            : ['live-web-grounded']
+        }
+      },
+      { upsert: true }
+    );
+  }
+
+  if (
+    itemType === 'ADMISSION' &&
+    programId &&
+    input.programData &&
+    typeof input.programData.programName === 'string'
+  ) {
+    const pCode = programId.toUpperCase();
+    await UniversityProgram.findOneAndUpdate(
+      { programCode: pCode },
+      {
+        $setOnInsert: {
+          schemaVersion: 1,
+          programCode: pCode,
+          source: String(input.programData.source || 'LIVE_WEB_GROUNDED'),
+          lastVerifiedAt: new Date(),
+          status: 'ACTIVE',
+          universityName: String(input.programData.universityName || 'University'),
+          programName: input.programData.programName,
+          country: String(input.programData.country || 'Global'),
+          state: input.programData.state,
+          degreeLevel: input.programData.degreeLevel || 'UG',
+          nriQuotaAvailable: Boolean(input.programData.nriQuotaAvailable),
+          intakeMonths: Array.isArray(input.programData.intakeMonths)
+            ? input.programData.intakeMonths
+            : ['September'],
+          tuitionFee: input.programData.tuitionFee || {
+            amount: 0,
+            currency: 'USD',
+            period: 'per_year'
+          },
+          applicationUrl: input.programData.applicationUrl,
+          eligibilityCriteria: [],
+          examRequirements: [],
+          documentRequirements: []
+        }
+      },
+      { upsert: true }
+    );
+  }
+
+  const dedupQuery: Record<string, unknown> = { userId, itemType };
+  if (opportunityId) dedupQuery.opportunityId = opportunityId;
+  if (programId) dedupQuery.programId = programId;
+
+  const existing = await ApplicationTracker.findOne(dedupQuery);
+  if (existing) {
+    return existing;
+  }
+
+  return ApplicationTracker.create({
+    userId,
+    itemType,
+    opportunityId,
+    programId,
+    status,
+    notes,
+    history: [
+      {
+        status,
+        changedAt: new Date().toISOString(),
+        note:
+          itemType === 'ADMISSION'
+            ? 'Added University Program to Application Tracker'
+            : 'Added Scholarship to Application Tracker'
+      }
+    ]
+  });
+}
+
+async function findOpportunityByIdentifier(opportunityId: string) {
+  if (Types.ObjectId.isValid(opportunityId)) {
+    const byId = await Opportunity.findById(opportunityId);
+    if (byId) return byId;
+  }
+  return Opportunity.findOne({ code: opportunityId.toUpperCase() });
+}
+
+export async function updateTrackerStatus(
+  userId: string,
+  trackerId: string,
+  newStatus: string,
+  note?: string
+): Promise<IApplicationTrackerDocument> {
+  if (!Types.ObjectId.isValid(trackerId)) {
+    throw new TrackerNotFoundError(trackerId);
+  }
+
+  const parsedStatus = trackerStatusSchema.safeParse(newStatus);
+  if (!parsedStatus.success) {
+    throw new TrackerValidationError(`Invalid tracker status: "${newStatus}"`);
+  }
+
+  const tracker = await ApplicationTracker.findOne({ _id: trackerId, userId });
+  if (!tracker) {
+    throw new TrackerNotFoundError(trackerId);
+  }
+
+  if (parsedStatus.data === 'SUBMITTED' && tracker.opportunityId) {
+    const opportunity = await findOpportunityByIdentifier(tracker.opportunityId);
+    if (opportunity) {
+      const profile = await StudentProfile.findOne({ userId });
+      const uploadedSet = new Set(
+        (profile?.uploadedDocuments ?? []).map((d) => d.trim().toLowerCase())
+      );
+
+      const missingMandatoryDocs = (opportunity.documentRequirements ?? [])
+        .filter((doc) => doc.isMandatory)
+        .map((doc) => doc.documentName)
+        .filter((docName) => !uploadedSet.has(docName.trim().toLowerCase()));
+
+      if (missingMandatoryDocs.length > 0) {
+        throw new MissingMandatoryDocumentsError(missingMandatoryDocs);
+      }
+    }
+  }
+
+  tracker.status = parsedStatus.data;
+  tracker.history.push({
+    status: parsedStatus.data,
+    changedAt: new Date().toISOString(),
+    note
+  });
+  await tracker.save();
+
+  return tracker;
+}

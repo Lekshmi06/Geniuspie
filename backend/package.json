@@ -1,0 +1,42 @@
+{
+  "name": "backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "rimraf dist && tsc",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test:db": "tsx tests/database.test.ts",
+    "test:user": "tsx tests/user.service.test.ts",
+    "test:questions": "tsx tests/question.service.test.ts",
+    "test:session": "tsx tests/candidate-session.test.ts",
+    "test:ai": "tsx tests/ai-generation.test.ts",
+    "test:results": "tsx tests/result-pipeline.test.ts",
+    "test:kg": "tsx tests/knowledge-graph-admin.test.ts",
+    "test:matching": "tsx tests/matching-and-ai-chat.test.ts",
+    "test:governance": "tsx tests/governance-and-hardening.test.ts",
+    "test": "tsx tests/database.test.ts && tsx tests/user.service.test.ts && tsx tests/question.service.test.ts && tsx tests/candidate-session.test.ts && tsx tests/ai-generation.test.ts && tsx tests/result-pipeline.test.ts && tsx tests/knowledge-graph-admin.test.ts && tsx tests/matching-and-ai-chat.test.ts && tsx tests/governance-and-hardening.test.ts",
+    "seed:questions": "tsx src/modules/questions/seed.ts",
+    "seed:blueprints": "tsx src/scripts/normalize-and-seed-blueprints.ts",
+    "seed:opportunities": "tsx src/scripts/seed-opportunities.ts"
+  },
+  "dependencies": {
+    "@geniuspie/shared": "*",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^8.3.1",
+    "mongoose": "^9.11.4"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.17.19",
+    "rimraf": "^6.0.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,1106 @@
+import {
+  ChatHistoryMessage,
+  ChatIntent,
+  CriterionEvaluationResult,
+  EligibilityCriterion,
+  NextAction,
+  OpportunityDTO,
+  OpportunityLevel,
+  OpportunityMatchResult,
+  OpportunityType,
+  ScholarshipChatInput,
+  ScholarshipChatResponse,
+  UniversityProgramDTO,
+  UpsertStudentProfileInput
+} from '@geniuspie/shared';
+import {
+  getStudentProfileWithResult,
+  upsertStudentProfile,
+  UniversityProgram,
+  IUniversityProgramDocument,
+  RawOpportunityStaging
+} from '../knowledge-graph';
+import { MatchingService } from '../matching';
+import { IAssessmentResultDocument } from '../results/result.model';
+import {
+  LiveGeminiClient,
+  sanitizeApiErrorMessage
+} from '../ai-generation/gemini.client';
+
+export function detectChatIntent(message: string): ChatIntent {
+  const lower = message.toLowerCase();
+  const hasAdmissionsIntent =
+    /\b(?:college|colleges|university|universities|admission|admissions|course|courses|b\.?tech|m\.?tech|nri(?:\s*quota)?|campus|degree)\b/i.test(
+      lower
+    );
+  const hasScholarshipIntent =
+    /\b(?:scholarship|scholarships|grant|grants|fellowship|stipend|financial\s*aid)\b/i.test(
+      lower
+    );
+
+  if (hasAdmissionsIntent && hasScholarshipIntent) return 'BOTH';
+  if (hasAdmissionsIntent) return 'ADMISSIONS';
+  return 'SCHOLARSHIPS';
+}
+
+export function extractProfileFromMessage(
+  message: string,
+  conversationHistory: ChatHistoryMessage[] = []
+): Partial<UpsertStudentProfileInput> {
+  const extracted: Partial<UpsertStudentProfileInput> = {};
+  const lower = message.toLowerCase().trim();
+  const lastAssistantMsg =
+    [...conversationHistory]
+      .reverse()
+      .find((m) => m.role === 'assistant')
+      ?.content.toLowerCase() ?? '';
+
+  const pctMatch = lower.match(/(\d{2,3}(?:\.\d+)?)\s*(?:%|percent)/i);
+  if (pctMatch && pctMatch[1]) {
+    const val = Number(pctMatch[1]);
+    if (val >= 0 && val <= 100) {
+      extracted.academicPercentage = val;
+    }
+  } else if (
+    (lastAssistantMsg.includes('percentage') || lastAssistantMsg.includes('gpa')) &&
+    /^\d{1,3}(?:\.\d+)?$/.test(lower)
+  ) {
+    const val = Number(lower);
+    if (val >= 0 && val <= 100) {
+      extracted.academicPercentage = val;
+    }
+  }
+
+  const lakhMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:lakh|lakhs|lac|lacs|l\b)/i);
+  if (lakhMatch && lakhMatch[1]) {
+    extracted.familyIncome = Math.round(Number(lakhMatch[1]) * 100000);
+  } else {
+    const numIncomeMatch = lower.match(
+      /(?:income|earn|earning|salary)[^0-9]{0,20}(?:rs\.?|inr|₹)?\s*([\d,]{5,9})/i
+    );
+    if (numIncomeMatch && numIncomeMatch[1]) {
+      const cleaned = Number(numIncomeMatch[1].replace(/,/g, ''));
+      if (!Number.isNaN(cleaned) && cleaned >= 0) {
+        extracted.familyIncome = cleaned;
+      }
+    } else if (
+      lastAssistantMsg.includes('income') &&
+      /^[\d,]+(?:\.\d+)?$/.test(lower)
+    ) {
+      const val = Number(lower.replace(/,/g, ''));
+      if (!Number.isNaN(val) && val >= 0) {
+        extracted.familyIncome = val < 100 ? Math.round(val * 100000) : val;
+      }
+    }
+  }
+
+  const ageMatch = lower.match(/(?:age\s*(?:is)?\s*(\d{1,2})|(\d{1,2})\s*years?\s*old)/i);
+  if (ageMatch) {
+    const ageVal = Number(ageMatch[1] || ageMatch[2]);
+    if (ageVal >= 3 && ageVal <= 100) {
+      extracted.age = ageVal;
+    }
+  }
+
+  const indianStates = [
+    'Kerala',
+    'Tamil Nadu',
+    'Karnataka',
+    'Maharashtra',
+    'Delhi',
+    'Andhra Pradesh',
+    'Telangana',
+    'Gujarat',
+    'West Bengal',
+    'Rajasthan',
+    'Uttar Pradesh'
+  ];
+  for (const st of indianStates) {
+    if (new RegExp(`\\b${st.toLowerCase()}\\b`, 'i').test(lower)) {
+      extracted.state = st;
+      extracted.nationality = 'India';
+      break;
+    }
+  }
+  if (/\bindia\b|\bindian\b/i.test(lower)) {
+    extracted.nationality = 'India';
+  }
+
+  let detectedLevel: OpportunityLevel | undefined;
+  const isClass12OrHighSchool = /\b(?:class\s*12|12th|plus\s*two|\+2|high\s*school)\b/i.test(lower);
+  const isExplicitJuniorSchool = /\b(?:lss|uss|class\s*4|class\s*7)\b/i.test(lower);
+
+  if (isClass12OrHighSchool || isExplicitJuniorSchool || /\b(?:school|class\s*10)\b/i.test(lower)) {
+    detectedLevel = 'SCHOOL';
+  } else if (/\b(?:b\.?tech|b\.?sc|bachelor|undergraduate|ug|college)\b/i.test(lower)) {
+    detectedLevel = 'UG';
+  } else if (/\b(?:m\.?tech|m\.?sc|master|postgraduate|pg|mba)\b/i.test(lower)) {
+    detectedLevel = 'PG';
+  } else if (/\b(?:phd|doctorate)\b/i.test(lower)) {
+    detectedLevel = 'PHD';
+  }
+  if (detectedLevel) {
+    extracted.educationLevel = detectedLevel;
+  }
+
+  if (
+    /\b(?:for\s+ug|for\s+undergraduate|pursuing\s+ug|b\.?tech|b\.?sc|bachelor|engineering)\b/i.test(lower) ||
+    (isClass12OrHighSchool && !isExplicitJuniorSchool)
+  ) {
+    extracted.targetLevel = 'UG';
+  } else if (isExplicitJuniorSchool) {
+    extracted.targetLevel = 'SCHOOL';
+  } else if (/\b(?:for\s+pg|for\s+master|pursuing\s+pg|m\.?sc)\b/i.test(lower)) {
+    extracted.targetLevel = 'PG';
+  }
+
+  if (/\b(?:science|pcm|pcb|computer\s*science|engineering|stem)\b/i.test(lower)) {
+    extracted.stream = 'Science';
+  } else if (/\b(?:commerce|accounting|finance|bba|b\.?com)\b/i.test(lower)) {
+    extracted.stream = 'Commerce';
+  } else if (/\b(?:arts|humanities)\b/i.test(lower)) {
+    extracted.stream = 'Arts';
+  }
+
+  const countries: string[] = [];
+  const countryMatchers: Array<{ regex: RegExp; canonical: string }> = [
+    { regex: /\b(?:india|indian|kerala|nsp|aicte|vidyasamunnathi|egrantz)\b/i, canonical: 'India' },
+    { regex: /\b(?:poland|polish)\b/i, canonical: 'Poland' },
+    { regex: /\b(?:japan|japanese|mext|jasso|tokyo)\b/i, canonical: 'Japan' },
+    { regex: /\b(?:germany|german|daad|tum|munich)\b/i, canonical: 'Germany' },
+    { regex: /\b(?:canada|canadian|toronto)\b/i, canonical: 'Canada' },
+    { regex: /\b(?:uk|united\s*kingdom|britain|british|chevening)\b/i, canonical: 'United Kingdom' },
+    { regex: /\b(?:australia|australian)\b/i, canonical: 'Australia' },
+    { regex: /\b(?:usa|united\s*states|america|american)\b/i, canonical: 'USA' },
+    { regex: /\b(?:france|french)\b/i, canonical: 'France' },
+    { regex: /\b(?:netherlands|dutch|holland)\b/i, canonical: 'Netherlands' },
+    { regex: /\b(?:ireland|irish)\b/i, canonical: 'Ireland' },
+    { regex: /\b(?:sweden|swedish)\b/i, canonical: 'Sweden' },
+    { regex: /\b(?:italy|italian)\b/i, canonical: 'Italy' },
+    { regex: /\b(?:spain|spanish)\b/i, canonical: 'Spain' },
+    { regex: /\b(?:switzerland|swiss)\b/i, canonical: 'Switzerland' },
+    { regex: /\b(?:singapore)\b/i, canonical: 'Singapore' },
+    { regex: /\b(?:south\s*korea|korea|korean)\b/i, canonical: 'South Korea' },
+    { regex: /\b(?:new\s*zealand)\b/i, canonical: 'New Zealand' },
+    { regex: /\b(?:malaysia|malaysian)\b/i, canonical: 'Malaysia' },
+    { regex: /\b(?:uae|united\s*arab\s*emirates|dubai)\b/i, canonical: 'UAE' }
+  ];
+
+  for (const matcher of countryMatchers) {
+    if (matcher.regex.test(lower) && !countries.includes(matcher.canonical)) {
+      countries.push(matcher.canonical);
+    }
+  }
+
+  // Fallback parser for "study in <Country>" or "in <Country>" for unlisted destinations
+  if (countries.length === 0) {
+    const nonCountryWords = new Set([
+      'science',
+      'commerce',
+      'arts',
+      'engineering',
+      'computer',
+      'class',
+      'school',
+      'college',
+      'university',
+      'undergraduate',
+      'postgraduate',
+      'ug',
+      'pg',
+      'phd',
+      'kerala',
+      'english',
+      'math',
+      'biology',
+      'physics',
+      'chemistry',
+      'lakh',
+      'lakhs',
+      'inr',
+      'usd',
+      'total',
+      'general'
+    ]);
+    const inPhraseMatch = message.match(
+      /\b(?:study\s+in|scholarships?\s+in|universities\s+in|colleges\s+in|in)\s+([A-Za-z][A-Za-z\s]{2,24}?)(?=\s+(?:for|with|and|or|to|at|on|under|above|below)\b|[.,;!?]|$)/i
+    );
+    if (inPhraseMatch && inPhraseMatch[1]) {
+      const candidate = inPhraseMatch[1].trim();
+      const firstWord = candidate.split(/\s+/)[0]?.toLowerCase() ?? '';
+      if (candidate.length >= 3 && !nonCountryWords.has(firstWord)) {
+        const titleCased = candidate
+          .split(/\s+/)
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+          .join(' ');
+        countries.push(titleCased);
+      }
+    }
+  }
+
+  if (countries.length > 0) {
+    extracted.targetCountries = countries;
+  }
+
+  return extracted;
+}
+
+function toProgramDTO(doc: IUniversityProgramDocument): UniversityProgramDTO {
+  const json = doc.toJSON() as Record<string, unknown>;
+  return {
+    ...(json as unknown as UniversityProgramDTO),
+    id: doc._id.toString(),
+    lastVerifiedAt:
+      doc.lastVerifiedAt instanceof Date
+        ? doc.lastVerifiedAt.toISOString()
+        : String(doc.lastVerifiedAt),
+    createdAt:
+      doc.createdAt instanceof Date ? doc.createdAt.toISOString() : String(doc.createdAt),
+    updatedAt:
+      doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : String(doc.updatedAt)
+  };
+}
+
+async function queryMatchedPrograms(
+  message: string,
+  extracted: Partial<UpsertStudentProfileInput>,
+  profileJson: Record<string, unknown>
+): Promise<UniversityProgramDTO[]> {
+  const lower = message.toLowerCase();
+  const query: Record<string, unknown> = { status: 'ACTIVE' };
+
+  const countries =
+    extracted.targetCountries && extracted.targetCountries.length > 0
+      ? extracted.targetCountries
+      : Array.isArray(profileJson.targetCountries) && profileJson.targetCountries.length > 0
+      ? (profileJson.targetCountries as string[])
+      : [];
+
+  if (countries.length > 0) {
+    query.country = {
+      $in: countries.map((c) => new RegExp(`^${c.trim()}$`, 'i'))
+    };
+  }
+
+  if (extracted.state) {
+    query.state = new RegExp(`^${extracted.state.trim()}$`, 'i');
+  }
+
+  if (/\bnri\b/i.test(lower)) {
+    query.nriQuotaAvailable = true;
+  }
+
+  if (extracted.targetLevel && (extracted.targetLevel === 'UG' || extracted.targetLevel === 'PG')) {
+    query.degreeLevel = extracted.targetLevel;
+  }
+
+  let docs = await UniversityProgram.find(query).sort({ universityName: 1 });
+  if (docs.length === 0 && query.degreeLevel) {
+    const relaxedQuery = { ...query };
+    delete relaxedQuery.degreeLevel;
+    docs = await UniversityProgram.find(relaxedQuery).sort({ universityName: 1 });
+  }
+  const dtos = docs.map(toProgramDTO);
+
+  const keywords = lower
+    .split(/[^a-z0-9]+/)
+    .filter(
+      (w) =>
+        w.length >= 3 &&
+        !['the', 'and', 'for', 'with', 'show', 'colleges', 'universities', 'nri', 'quota'].includes(w)
+    );
+
+  dtos.sort((a, b) => {
+    const score = (p: UniversityProgramDTO) => {
+      const hay = `${p.universityName} ${p.programName} ${p.country} ${p.state || ''}`.toLowerCase();
+      return keywords.reduce((acc, kw) => (hay.includes(kw) ? acc + 1 : acc), 0);
+    };
+    return score(b) - score(a);
+  });
+
+  return dtos;
+}
+
+function buildFollowUpQuestion(
+  intent: ChatIntent,
+  profile: Record<string, unknown>
+): string | null {
+  if (intent === 'ADMISSIONS') {
+    return null;
+  }
+  if (profile.familyIncome === undefined || profile.familyIncome === null) {
+    return 'What is your approximate annual family income (in INR) so I can check income-based scholarships like NSP, AICTE, and Vidyasamunnathi?';
+  }
+  if (profile.academicPercentage === undefined || profile.academicPercentage === null) {
+    return 'What was your percentage or GPA in your most recent qualifying exam so I can narrow down your exact eligible scholarships?';
+  }
+  if (!profile.state && (!profile.nationality || profile.nationality === 'India')) {
+    return 'Which state are you residing in (e.g., Kerala) so I can include state-level scholarships?';
+  }
+  if (!Array.isArray(profile.targetCountries) || profile.targetCountries.length === 0) {
+    return 'Are you looking for scholarships in India only, or also abroad (such as Japan, Germany, UK, Canada, or Australia)?';
+  }
+  if (!profile.stream) {
+    return 'Which academic stream are you in (e.g., Science, Commerce, or Arts) to check STEM-specific awards like INSPIRE and DAAD WISE?';
+  }
+  return null;
+}
+
+function buildGroundedAssistantMessage(
+  intent: ChatIntent,
+  matches: OpportunityMatchResult[],
+  closeMatches: OpportunityMatchResult[],
+  matchedPrograms: UniversityProgramDTO[],
+  assessmentResult: IAssessmentResultDocument | null,
+  followUpQuestion: string | null,
+  targetCountries: string[] = []
+): string {
+  const parts: string[] = [];
+
+  if (intent === 'ADMISSIONS' || intent === 'BOTH') {
+    if (matchedPrograms.length > 0) {
+      const progNames = matchedPrograms
+        .slice(0, 4)
+        .map(
+          (p) =>
+            `${p.universityName} — ${p.programName} (${p.tuitionFee.currency} ${p.tuitionFee.amount.toLocaleString()}/${p.tuitionFee.period.replace('per_', '')}${p.nriQuotaAvailable ? ', NRI Quota Available' : ''})`
+        )
+        .join('; ');
+      parts.push(
+        `I found ${matchedPrograms.length} verified university/college program(s) matching your request: ${progNames}.`
+      );
+    } else if (intent === 'ADMISSIONS') {
+      parts.push(
+        'I checked our university admissions catalog, and no active programs matched those exact filters. Try broadening the country or degree level.'
+      );
+    }
+  }
+
+  if (intent === 'SCHOLARSHIPS' || intent === 'BOTH') {
+    if (matches.length > 0) {
+      const topNames = matches
+        .slice(0, 4)
+        .map(
+          (m) =>
+            `${m.opportunity.title} (${m.opportunity.benefits.amountText || m.opportunity.benefits.summary})`
+        )
+        .join('; ');
+      parts.push(
+        `Great news! You are currently 100% eligible for ${matches.length} scholarship(s): ${topNames}.`
+      );
+    }
+
+    if (closeMatches.length > 0) {
+      const topNames = closeMatches
+        .slice(0, 3)
+        .map((m) => `${m.opportunity.title} (${m.matchPercentage}%)`)
+        .join(', ');
+      parts.push(
+        `I also found ${closeMatches.length} possible scholarship(s) below (${topNames}) that depend on missing details or documents.`
+      );
+    } else if (matches.length === 0 && intent === 'SCHOLARSHIPS') {
+      if (targetCountries.length > 0) {
+        parts.push(
+          `No offline scholarship records currently exist in our local database for ${targetCountries.join(', ')}. Live Gemini web search is required to discover real-time opportunities for ${targetCountries.join(', ')}.`
+        );
+      } else {
+        parts.push(
+          'I checked our scholarship catalog for your selected criteria, and I need a few more details to pinpoint matching awards.'
+        );
+      }
+    }
+  }
+
+  if (assessmentResult && assessmentResult.topStrengths?.length > 0) {
+    parts.push(
+      `Your Genius Test strengths (${assessmentResult.topStrengths.slice(0, 2).join(', ')}) have been factored into your ranking.`
+    );
+  }
+
+  if (followUpQuestion) {
+    parts.push(followUpQuestion);
+  }
+
+  return parts.join(' ');
+}
+
+interface LiveWebScholarshipRaw {
+  opportunityId?: string;
+  title?: string;
+  provider?: string;
+  country?: string;
+  state?: string;
+  level?: string;
+  type?: string;
+  benefits?: {
+    summary?: string;
+    amountText?: string;
+    currency?: string;
+    coversTuition?: boolean;
+  };
+  deadline?: string;
+  portalUrl?: string;
+  eligibilityCriteria?: Array<{
+    field?: string;
+    operator?: string;
+    value?: unknown;
+    isMandatory?: boolean;
+    label?: string;
+  }>;
+  documentRequirements?: Array<{
+    documentName?: string;
+    isMandatory?: boolean;
+  }>;
+}
+
+interface LiveWebProgramRaw {
+  programCode?: string;
+  universityName?: string;
+  institutionName?: string;
+  programName?: string;
+  country?: string;
+  state?: string;
+  degreeLevel?: string;
+  nriQuotaAvailable?: boolean;
+  intakeMonths?: string[];
+  tuitionFee?: {
+    amount?: number;
+    currency?: string;
+    period?: 'per_year' | 'per_semester' | 'total';
+  };
+  portalUrl?: string;
+}
+
+interface LiveWebDiscoveryPayload {
+  assistantMessage?: string;
+  followUpQuestion?: string | null;
+  scholarships?: LiveWebScholarshipRaw[];
+  programs?: LiveWebProgramRaw[];
+}
+
+function normalizeLevel(raw?: string): OpportunityLevel {
+  const upper = (raw || 'UG').toUpperCase();
+  if (['SCHOOL', 'UG', 'PG', 'PHD', 'FELLOWSHIP'].includes(upper)) {
+    return upper as OpportunityLevel;
+  }
+  return 'UG';
+}
+
+function normalizeType(raw?: string): OpportunityType {
+  const upper = (raw || 'SCHOLARSHIP').toUpperCase();
+  if (['SCHOLARSHIP', 'GRANT', 'FELLOWSHIP', 'ADMISSION'].includes(upper)) {
+    return upper as OpportunityType;
+  }
+  return 'SCHOLARSHIP';
+}
+
+function evaluateLiveCriterion(
+  criterion: EligibilityCriterion,
+  profile: Record<string, unknown>
+): CriterionEvaluationResult {
+  const actualValue = profile[criterion.field];
+  const label = criterion.label || `${criterion.field} ${criterion.operator} ${String(criterion.value)}`;
+
+  if (actualValue === undefined || actualValue === null || actualValue === '') {
+    return {
+      field: criterion.field,
+      operator: criterion.operator,
+      expectedValue: criterion.value,
+      actualValue: null,
+      isMandatory: criterion.isMandatory,
+      isMet: false,
+      label
+    };
+  }
+
+  let isMet = false;
+  const expected = criterion.value;
+  const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
+
+  switch (criterion.operator) {
+    case 'lt':
+      isMet = typeof actualValue === 'number' && typeof expected === 'number' && actualValue < expected;
+      break;
+    case 'lte':
+      isMet = typeof actualValue === 'number' && typeof expected === 'number' && actualValue <= expected;
+      break;
+    case 'gt':
+      isMet = typeof actualValue === 'number' && typeof expected === 'number' && actualValue > expected;
+      break;
+    case 'gte':
+      isMet = typeof actualValue === 'number' && typeof expected === 'number' && actualValue >= expected;
+      break;
+    case 'eq':
+      isMet =
+        typeof actualValue === 'string' && typeof expected === 'string'
+          ? norm(actualValue) === norm(expected)
+          : actualValue === expected;
+      break;
+    case 'neq':
+      isMet =
+        typeof actualValue === 'string' && typeof expected === 'string'
+          ? norm(actualValue) !== norm(expected)
+          : actualValue !== expected;
+      break;
+    case 'in':
+      if (Array.isArray(expected)) {
+        isMet = new Set(expected.map(norm)).has(norm(actualValue));
+      }
+      break;
+    case 'contains':
+      if (Array.isArray(actualValue)) {
+        isMet = new Set(actualValue.map(norm)).has(norm(expected));
+      } else if (typeof actualValue === 'string') {
+        isMet = norm(actualValue).includes(norm(expected));
+      }
+      break;
+  }
+
+  return {
+    field: criterion.field,
+    operator: criterion.operator,
+    expectedValue: expected,
+    actualValue,
+    isMandatory: criterion.isMandatory,
+    isMet,
+    label
+  };
+}
+
+function buildLiveOpportunityMatchResult(
+  raw: LiveWebScholarshipRaw,
+  index: number,
+  profile: Record<string, unknown>,
+  fallbackUrl?: string,
+  sourceTag: 'LIVE_WEB_GROUNDED' | 'GEMINI_LIVE_KNOWLEDGE' = 'LIVE_WEB_GROUNDED'
+): OpportunityMatchResult | null {
+  if (!raw.title || !raw.country) return null;
+
+  const nowIso = new Date().toISOString();
+  const slug = (raw.opportunityId || `LIVE-${raw.country.slice(0, 2)}-${index + 1}`)
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]+/g, '-')
+    .slice(0, 60);
+
+  const portalUrl = raw.portalUrl && raw.portalUrl.startsWith('http') ? raw.portalUrl : fallbackUrl;
+
+  const criteria: EligibilityCriterion[] = (raw.eligibilityCriteria ?? [])
+    .filter((c) => c.field && c.operator && c.value !== undefined)
+    .map((c) => ({
+      field: String(c.field),
+      operator: (['lt', 'lte', 'gt', 'gte', 'eq', 'neq', 'in', 'contains'].includes(
+        String(c.operator)
+      )
+        ? c.operator
+        : 'eq') as EligibilityCriterion['operator'],
+      value: c.value as EligibilityCriterion['value'],
+      isMandatory: c.isMandatory ?? true,
+      label: c.label
+    }));
+
+  const docReqs = (raw.documentRequirements ?? [])
+    .filter((d) => d.documentName)
+    .map((d) => ({
+      documentName: String(d.documentName),
+      isMandatory: d.isMandatory ?? true
+    }));
+
+  const uploadedSet = new Set(
+    (Array.isArray(profile.uploadedDocuments) ? (profile.uploadedDocuments as string[]) : []).map(
+      (d) => d.trim().toLowerCase()
+    )
+  );
+
+  const metCriteria: CriterionEvaluationResult[] = [];
+  const missingCriteria: CriterionEvaluationResult[] = [];
+  for (const c of criteria) {
+    const res = evaluateLiveCriterion(c, profile);
+    if (res.isMet) metCriteria.push(res);
+    else missingCriteria.push(res);
+  }
+
+  const missingDocuments = docReqs
+    .map((d) => d.documentName)
+    .filter((name) => !uploadedSet.has(name.trim().toLowerCase()));
+  const missingMandatoryDocuments = docReqs
+    .filter((d) => d.isMandatory)
+    .map((d) => d.documentName)
+    .filter((name) => !uploadedSet.has(name.trim().toLowerCase()));
+
+  const totalChecks = criteria.length + docReqs.filter((d) => d.isMandatory).length;
+  const metChecks =
+    metCriteria.length + (docReqs.filter((d) => d.isMandatory).length - missingMandatoryDocuments.length);
+  const matchPercentage = totalChecks === 0 ? 90 : Math.round((metChecks / totalChecks) * 100);
+
+  const hasFailedMandatory = missingCriteria.some((c) => c.isMandatory);
+  const isFullyEligible = !hasFailedMandatory && missingMandatoryDocuments.length === 0;
+
+  let nextAction: NextAction;
+  const missingField = missingCriteria.find(
+    (c) => c.isMandatory && (c.actualValue === null || c.actualValue === undefined)
+  );
+  if (missingField) {
+    nextAction = { label: 'Complete Income / Academic Details', type: 'COMPLETE_PROFILE' };
+  } else if (missingMandatoryDocuments.length > 0) {
+    nextAction = { label: `Upload ${missingMandatoryDocuments[0]}`, type: 'UPLOAD_DOCUMENT' };
+  } else {
+    nextAction = {
+      label: portalUrl ? 'Apply Now' : 'Check Official Portal',
+      type: 'APPLY_EXTERNAL',
+      url: portalUrl
+    };
+  }
+
+  const opportunity: OpportunityDTO = {
+    id: slug,
+    schemaVersion: 1,
+    code: slug,
+    source: sourceTag,
+    lastVerifiedAt: nowIso,
+    status: 'ACTIVE',
+    level: normalizeLevel(raw.level),
+    type: normalizeType(raw.type),
+    title: raw.title,
+    provider: raw.provider || raw.country,
+    country: raw.country,
+    state: raw.state,
+    deadline: raw.deadline || 'Check Official Portal',
+    applicationUrl: portalUrl,
+    benefits: {
+      summary: raw.benefits?.summary || 'Live verified scholarship opportunity',
+      amountText: raw.benefits?.amountText,
+      currency: raw.benefits?.currency,
+      coversTuition: raw.benefits?.coversTuition
+    },
+    eligibilityCriteria: criteria,
+    examRequirements: [],
+    documentRequirements: docReqs,
+    applicationSteps: [],
+    tags: ['live-web-grounded', raw.country.toLowerCase()],
+    createdAt: nowIso,
+    updatedAt: nowIso
+  };
+
+  return {
+    opportunity,
+    matchPercentage,
+    isFullyEligible,
+    metCriteria,
+    missingCriteria,
+    missingDocuments,
+    nextAction
+  };
+}
+
+function buildLiveProgramDTO(
+  raw: LiveWebProgramRaw,
+  index: number,
+  fallbackUrl?: string,
+  sourceTag: 'LIVE_WEB_GROUNDED' | 'GEMINI_LIVE_KNOWLEDGE' = 'LIVE_WEB_GROUNDED'
+): UniversityProgramDTO | null {
+  const universityName = raw.universityName || raw.institutionName;
+  if (!universityName || !raw.programName || !raw.country) return null;
+
+  const nowIso = new Date().toISOString();
+  const code = (raw.programCode || `LIVE-UNI-${raw.country.slice(0, 2)}-${index + 1}`)
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]+/g, '-')
+    .slice(0, 60);
+  const portalUrl = raw.portalUrl && raw.portalUrl.startsWith('http') ? raw.portalUrl : fallbackUrl;
+
+  return {
+    id: code,
+    schemaVersion: 1,
+    programCode: code,
+    source: sourceTag,
+    lastVerifiedAt: nowIso,
+    status: 'ACTIVE',
+    universityName,
+    programName: raw.programName,
+    country: raw.country,
+    state: raw.state,
+    degreeLevel: normalizeLevel(raw.degreeLevel),
+    nriQuotaAvailable: Boolean(raw.nriQuotaAvailable),
+    intakeMonths: Array.isArray(raw.intakeMonths) ? raw.intakeMonths : ['September'],
+    tuitionFee: {
+      amount: typeof raw.tuitionFee?.amount === 'number' ? raw.tuitionFee.amount : 0,
+      currency: raw.tuitionFee?.currency || 'USD',
+      period: raw.tuitionFee?.period || 'per_year'
+    },
+    applicationUrl: portalUrl,
+    eligibilityCriteria: [],
+    examRequirements: [],
+    documentRequirements: [],
+    createdAt: nowIso,
+    updatedAt: nowIso
+  };
+}
+
+async function stageLiveOpportunitiesInBackground(
+  opportunities: OpportunityDTO[]
+): Promise<void> {
+  for (const opp of opportunities) {
+    try {
+      await RawOpportunityStaging.findOneAndUpdate(
+        { 'extractedOpportunity.code': opp.code },
+        {
+          $setOnInsert: {
+            sourceName: opp.source || 'GEMINI_LIVE_SEARCH',
+            sourceUrl: opp.applicationUrl,
+            rawPayload: { discoveredAt: opp.lastVerifiedAt, title: opp.title },
+            extractedOpportunity: opp,
+            confidenceScore: 0.88,
+            missingFields: opp.deadline === 'Check Official Portal' ? ['deadline'] : [],
+            reviewStatus: 'PENDING'
+          }
+        },
+        { upsert: true }
+      );
+    } catch {
+      // Non-blocking background audit
+    }
+  }
+}
+
+export async function discoverLiveWebResults(
+  userMessage: string,
+  intent: ChatIntent,
+  profileJson: Record<string, unknown>,
+  assessmentResult: IAssessmentResultDocument | null,
+  defaultFollowUp: string | null
+): Promise<{
+  result: {
+    assistantMessage: string;
+    followUpQuestion: string | null;
+    matches: OpportunityMatchResult[];
+    closeMatches: OpportunityMatchResult[];
+    matchedPrograms: UniversityProgramDTO[];
+  } | null;
+  fallbackReason: string | null;
+}> {
+  if (process.env.DISABLE_LIVE_GEMINI_WEB === 'true') {
+    return { result: null, fallbackReason: 'Live web search disabled in offline test mode' };
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return { result: null, fallbackReason: 'GEMINI_API_KEY missing' };
+  }
+
+  const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+  const client = new LiveGeminiClient(apiKey, modelName);
+
+  const prompt = [
+    `Student Query: "${userMessage}"`,
+    `Detected Intent: ${intent}`,
+    `Student Profile: ${JSON.stringify({
+      educationLevel: profileJson.educationLevel,
+      targetLevel: profileJson.targetLevel,
+      stream: profileJson.stream,
+      academicPercentage: profileJson.academicPercentage,
+      familyIncome: profileJson.familyIncome,
+      state: profileJson.state,
+      nationality: profileJson.nationality,
+      targetCountries: profileJson.targetCountries,
+      uploadedDocuments: profileJson.uploadedDocuments
+    })}`,
+    `Genius Test Strengths: ${JSON.stringify(assessmentResult?.topStrengths ?? [])}`,
+    `Use Google Search to find REAL, currently active ${
+      intent === 'ADMISSIONS'
+        ? 'university/college programs'
+        : intent === 'BOTH'
+        ? 'scholarships AND university programs'
+        : 'scholarships/grants/fellowships'
+    } matching the student query and country/degree requirements. Return ONLY valid JSON matching this exact structure (no markdown fences):
+{
+  "assistantMessage": "Concise 2-3 sentence summary of the real results found",
+  "followUpQuestion": ${defaultFollowUp ? JSON.stringify(defaultFollowUp) : 'null'},
+  "scholarships": ${
+    intent === 'ADMISSIONS'
+      ? '[]'
+      : `[{
+    "opportunityId": "LIVE-COUNTRY-SHORTNAME",
+    "title": "Official Scholarship Name",
+    "provider": "Official Organization / Ministry",
+    "country": "Country Name",
+    "level": "UG or PG or SCHOOL",
+    "type": "SCHOLARSHIP",
+    "benefits": { "summary": "...", "amountText": "...", "currency": "USD/JPY/INR/EUR", "coversTuition": true },
+    "deadline": "YYYY-MM-DD or Check Official Portal",
+    "portalUrl": "https://official-url",
+    "eligibilityCriteria": [{ "field": "academicPercentage", "operator": "gte", "value": 75, "isMandatory": true, "label": "75%+ Academic Score" }],
+    "documentRequirements": [{ "documentName": "Academic Transcripts", "isMandatory": true }]
+  }]`
+  },
+  "programs": ${
+    intent === 'SCHOLARSHIPS'
+      ? '[]'
+      : `[{
+    "programCode": "LIVE-UNI-CODE",
+    "universityName": "Official University Name",
+    "programName": "Degree / Program Name",
+    "country": "Country Name",
+    "state": "State/City",
+    "degreeLevel": "UG or PG",
+    "nriQuotaAvailable": false,
+    "intakeMonths": ["September"],
+    "tuitionFee": { "amount": 0, "currency": "EUR/USD/INR", "period": "per_year" },
+    "portalUrl": "https://official-university-url"
+  }]`
+  }
+}`
+  ].join('\n\n');
+
+  const sysInstruction =
+    'You are the GeniusPie Live Scholarship & Admissions Counselor. Return ONLY valid JSON with real, currently active programs and official URLs.';
+
+  let payload: LiveWebDiscoveryPayload | null = null;
+  let groundingUrls: string[] = [];
+  let sourceTag: 'LIVE_WEB_GROUNDED' | 'GEMINI_LIVE_KNOWLEDGE' = 'LIVE_WEB_GROUNDED';
+
+  // Attempt 1: Live Google Search Grounding (Paid tier)
+  try {
+    const grounded = await client.generateGroundedWebJson<LiveWebDiscoveryPayload>(
+      prompt,
+      sysInstruction
+    );
+    payload = grounded.data;
+    groundingUrls = grounded.groundingUrls;
+    sourceTag = 'LIVE_WEB_GROUNDED';
+  } catch (err1) {
+    const safeMsg1 = sanitizeApiErrorMessage(
+      err1 instanceof Error ? err1.message : String(err1),
+      apiKey
+    );
+    const shortReason1 = safeMsg1.split('\n')[0]?.slice(0, 140) || 'Grounded search failed';
+    console.warn(`[AI Counselor] Grounded search failed (${shortReason1}), retrying standard live Gemini JSON...`);
+
+    // Attempt 2: Standard Live Gemini JSON (Free tier compatible, no googleSearch tool)
+    try {
+      const rawJson = await client.generateBatch(prompt, sysInstruction);
+      payload = JSON.parse(rawJson) as LiveWebDiscoveryPayload;
+      sourceTag = 'GEMINI_LIVE_KNOWLEDGE';
+    } catch (err2) {
+      const safeMsg2 = sanitizeApiErrorMessage(
+        err2 instanceof Error ? err2.message : String(err2),
+        apiKey
+      );
+      const shortReason2 = safeMsg2.split('\n')[0]?.slice(0, 140) || 'Gemini live search error';
+      console.warn(`[AI Counselor] Live Gemini fallback failed (${shortReason2})`);
+      return { result: null, fallbackReason: shortReason2 };
+    }
+  }
+
+  try {
+    const data = payload || {};
+    const fallbackUrl = groundingUrls[0];
+    const evaluatedScholarships = (data.scholarships ?? [])
+      .map((s, idx) => buildLiveOpportunityMatchResult(s, idx, profileJson, fallbackUrl, sourceTag))
+      .filter((item): item is OpportunityMatchResult => item !== null);
+
+    const matchedPrograms = (data.programs ?? [])
+      .map((p, idx) => buildLiveProgramDTO(p, idx, fallbackUrl, sourceTag))
+      .filter((item): item is UniversityProgramDTO => item !== null);
+
+    const hasResults =
+      (intent === 'ADMISSIONS' && matchedPrograms.length > 0) ||
+      (intent === 'SCHOLARSHIPS' && evaluatedScholarships.length > 0) ||
+      (intent === 'BOTH' && (evaluatedScholarships.length > 0 || matchedPrograms.length > 0));
+
+    if (!hasResults) {
+      return {
+        result: null,
+        fallbackReason: 'Gemini returned no structured items'
+      };
+    }
+
+    const matches = evaluatedScholarships.filter((m) => m.isFullyEligible);
+    const closeMatches = evaluatedScholarships.filter((m) => !m.isFullyEligible);
+
+    // Fire-and-forget staging audit so Admin Data Ops tracks live-discovered items
+    void stageLiveOpportunitiesInBackground(
+      evaluatedScholarships.map((m) => m.opportunity)
+    );
+
+    const followUpQuestion =
+      data.followUpQuestion !== undefined ? data.followUpQuestion : defaultFollowUp;
+    const assistantMessage =
+      data.assistantMessage && data.assistantMessage.trim().length > 10
+        ? data.assistantMessage.trim()
+        : buildGroundedAssistantMessage(
+            intent,
+            matches,
+            closeMatches,
+            matchedPrograms,
+            assessmentResult,
+            followUpQuestion,
+            Array.isArray(profileJson.targetCountries)
+              ? (profileJson.targetCountries as string[])
+              : []
+          );
+
+    return {
+      result: {
+        assistantMessage,
+        followUpQuestion,
+        matches,
+        closeMatches,
+        matchedPrograms
+      },
+      fallbackReason: null
+    };
+  } catch (err) {
+    const safeMsg = sanitizeApiErrorMessage(
+      err instanceof Error ? err.message : String(err),
+      apiKey
+    );
+    const shortReason = safeMsg.split('\n')[0]?.slice(0, 140) || 'Gemini parse error';
+    return { result: null, fallbackReason: shortReason };
+  }
+}
+
+export async function runScholarshipChat(
+  userId: string,
+  input: ScholarshipChatInput
+): Promise<ScholarshipChatResponse> {
+  const intent = detectChatIntent(input.message);
+
+  // Step 1: Extract & merge profile attributes
+  const existingBundle = await getStudentProfileWithResult(userId, input.attemptId);
+  const extractedFromMessage = extractProfileFromMessage(
+    input.message,
+    input.conversationHistory ?? []
+  );
+
+  const mergedUpdates: Partial<UpsertStudentProfileInput> = {
+    ...extractedFromMessage,
+    ...(input.profileOverrides ?? {})
+  };
+  if (input.attemptId) {
+    mergedUpdates.attemptId = input.attemptId;
+  }
+
+  const updatedBundle = await upsertStudentProfile(userId, mergedUpdates);
+  const profileJson = updatedBundle.profile.toJSON() as Record<string, unknown>;
+  const assessmentResult =
+    updatedBundle.assessmentResult ?? existingBundle.assessmentResult;
+  const defaultFollowUp = buildFollowUpQuestion(intent, profileJson);
+
+  // Step 2: Live Google Search Grounding (primary when GEMINI_API_KEY is available)
+  const { result: liveWebResult, fallbackReason } = await discoverLiveWebResults(
+    input.message,
+    intent,
+    profileJson,
+    assessmentResult,
+    defaultFollowUp
+  );
+
+  const assessmentSummary = assessmentResult
+    ? {
+        overallPercentage: assessmentResult.overallPercentage,
+        overallTier: assessmentResult.overallTier,
+        topStrengths: assessmentResult.topStrengths
+      }
+    : null;
+
+  if (liveWebResult) {
+    return {
+      assistantMessage: liveWebResult.assistantMessage,
+      extractedProfile: mergedUpdates,
+      intent,
+      matches: liveWebResult.matches,
+      closeMatches: liveWebResult.closeMatches,
+      matchedPrograms: liveWebResult.matchedPrograms,
+      followUpQuestion: liveWebResult.followUpQuestion,
+      requiresParentalConsent: updatedBundle.requiresParentalConsent,
+      aiMode: 'gemini',
+      aiFallbackReason: null,
+      assessmentSummary
+    };
+  }
+
+  // Step 3: Offline / MongoDB Fallback
+  let matches: OpportunityMatchResult[] = [];
+  let closeMatches: OpportunityMatchResult[] = [];
+
+  if (intent === 'SCHOLARSHIPS' || intent === 'BOTH') {
+    const allEvaluated = await MatchingService.evaluateOpportunities(
+      profileJson,
+      assessmentResult
+    );
+
+    const targetCountries = Array.isArray(profileJson.targetCountries)
+      ? (profileJson.targetCountries as string[]).map((c) => c.trim().toLowerCase())
+      : [];
+    const targetCountriesSet = new Set(targetCountries);
+
+    const matchesCountryFilter = (oppCountry: string) => {
+      if (targetCountriesSet.size === 0) return true;
+      const norm = oppCountry.trim().toLowerCase();
+      return norm === 'global' || targetCountriesSet.has(norm);
+    };
+
+    matches = allEvaluated.filter(
+      (m) => m.isFullyEligible && matchesCountryFilter(m.opportunity.country)
+    );
+
+    closeMatches = allEvaluated.filter((m) => {
+      if (m.isFullyEligible) return false;
+      if (!matchesCountryFilter(m.opportunity.country)) return false;
+
+      if (
+        profileJson.targetLevel &&
+        profileJson.targetLevel !== 'SCHOOL' &&
+        m.opportunity.level === 'SCHOOL'
+      ) {
+        return false;
+      }
+
+      const hasHardCriterionFailure = m.missingCriteria.some(
+        (c) => c.isMandatory && c.actualValue !== null && c.actualValue !== undefined
+      );
+      if (hasHardCriterionFailure) {
+        return false;
+      }
+
+      return true;
+    });
+  }
+
+  let matchedPrograms: UniversityProgramDTO[] = [];
+  if (intent === 'ADMISSIONS' || intent === 'BOTH') {
+    matchedPrograms = await queryMatchedPrograms(
+      input.message,
+      extractedFromMessage,
+      profileJson
+    );
+  }
+
+  const targetCountriesList = Array.isArray(profileJson.targetCountries)
+    ? (profileJson.targetCountries as string[])
+    : [];
+
+  const assistantMessage = buildGroundedAssistantMessage(
+    intent,
+    matches,
+    closeMatches,
+    matchedPrograms,
+    assessmentResult,
+    defaultFollowUp,
+    targetCountriesList
+  );
+
+  return {
+    assistantMessage,
+    extractedProfile: mergedUpdates,
+    intent,
+    matches,
+    closeMatches,
+    matchedPrograms,
+    followUpQuestion: defaultFollowUp,
+    requiresParentalConsent: updatedBundle.requiresParentalConsent,
+    aiMode: 'rule-fallback',
+    aiFallbackReason: fallbackReason,
+    assessmentSummary
+  };
+}
