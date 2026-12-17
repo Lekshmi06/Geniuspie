@@ -1,0 +1,384 @@
+import {
+  AuthRole,
+  AuthSessionPayload,
+  AuthUserDTO,
+  loginSchema,
+  onboardingProfileSchema,
+  OpportunityLevel,
+  otpRequestSchema,
+  otpVerifySchema,
+  registerSchema
+} from '@geniuspie/shared';
+import {
+  AuthAccount,
+  computeAgeFromDob,
+  IAuthAccountDocument
+} from './auth-account.model';
+import {
+  generateSixDigitOtp,
+  hashOtp,
+  hashPassword,
+  signJwt,
+  verifyPassword
+} from './jwt.util';
+import {
+  getStudentProfileWithResult,
+  upsertStudentProfile
+} from '../knowledge-graph/profile.service';
+import { StudentProfile } from '../knowledge-graph/student-profile.model';
+
+export class AuthServiceError extends Error {
+  public readonly statusCode: number;
+  public readonly code: string;
+  public readonly details?: unknown;
+
+  constructor(statusCode: number, code: string, message: string, details?: unknown) {
+    super(message);
+    this.name = 'AuthServiceError';
+    this.statusCode = statusCode;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+function toAuthUserDTO(doc: IAuthAccountDocument): AuthUserDTO {
+  const age = computeAgeFromDob(doc.dateOfBirth);
+  return {
+    id: doc._id.toString(),
+    fullName: doc.fullName,
+    email: doc.email,
+    mobileNumber: doc.mobileNumber,
+    role: doc.role,
+    dateOfBirth: doc.dateOfBirth,
+    age,
+    isVerified: doc.isVerified,
+    onboardingCompleted: doc.onboardingCompleted,
+    persona: doc.persona,
+    createdAt: doc.createdAt.toISOString(),
+    updatedAt: doc.updatedAt.toISOString()
+  };
+}
+
+function isProduction(): boolean {
+  return process.env.NODE_ENV === 'production';
+}
+
+function normalizeMobile(raw: string): string {
+  return raw.replace(/[\s\-()]/g, '').trim();
+}
+
+async function findByIdentifier(identifier: string): Promise<IAuthAccountDocument | null> {
+  const trimmed = identifier.trim();
+  if (trimmed.includes('@')) {
+    return AuthAccount.findOne({ email: trimmed.toLowerCase() });
+  }
+  const normalized = normalizeMobile(trimmed);
+  return AuthAccount.findOne({
+    $or: [{ mobileNumber: trimmed }, { mobileNumber: normalized }]
+  });
+}
+
+export async function registerAccount(rawBody: unknown): Promise<AuthSessionPayload> {
+  const parsed = registerSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    throw new AuthServiceError(
+      400,
+      'VALIDATION_ERROR',
+      parsed.error.issues[0]?.message || 'Invalid registration data.',
+      parsed.error.issues
+    );
+  }
+
+  const input = parsed.data;
+  if (!input.acceptedTerms) {
+    throw new AuthServiceError(
+      400,
+      'TERMS_REQUIRED',
+      'You must agree to the Terms of Service and Privacy Policy.'
+    );
+  }
+
+  const normalizedMobile = normalizeMobile(input.mobileNumber);
+  const existing = await AuthAccount.findOne({
+    $or: [{ email: input.email }, { mobileNumber: normalizedMobile }]
+  });
+
+  if (existing) {
+    const field = existing.email === input.email ? 'email address' : 'mobile number';
+    throw new AuthServiceError(
+      409,
+      'ACCOUNT_EXISTS',
+      `An account with this ${field} already exists.`
+    );
+  }
+
+  const otp = generateSixDigitOtp();
+  const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+  const role: AuthRole = 'USER'; // Public signup always creates a standard USER account
+
+  const account = await AuthAccount.create({
+    fullName: input.fullName,
+    email: input.email,
+    mobileNumber: normalizedMobile,
+    passwordHash: hashPassword(input.password),
+    role,
+    dateOfBirth: input.dateOfBirth,
+    isVerified: false,
+    otpCodeHash: hashOtp(otp),
+    otpExpiresAt,
+    onboardingCompleted: false
+  });
+
+  const age = computeAgeFromDob(input.dateOfBirth);
+  await upsertStudentProfile(account._id.toString(), {
+    userId: account._id.toString(),
+    fullName: account.fullName,
+    age,
+    educationLevel: 'SCHOOL',
+    nationality: 'India',
+    targetCountries: [],
+    uploadedDocuments: [],
+    parentalConsentVerified: false
+  });
+
+  const token = signJwt({
+    sub: account._id.toString(),
+    email: account.email,
+    role: account.role
+  });
+
+  return {
+    token,
+    user: toAuthUserDTO(account),
+    requiresOtpVerification: true,
+    ...(isProduction() ? {} : { devOtpPreview: otp })
+  };
+}
+
+export async function loginAccount(rawBody: unknown): Promise<AuthSessionPayload> {
+  const parsed = loginSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    throw new AuthServiceError(
+      400,
+      'VALIDATION_ERROR',
+      parsed.error.issues[0]?.message || 'Invalid login credentials.',
+      parsed.error.issues
+    );
+  }
+
+  const input = parsed.data;
+  const account = await findByIdentifier(input.identifier);
+  if (!account || !verifyPassword(input.password, account.passwordHash)) {
+    throw new AuthServiceError(
+      401,
+      'INVALID_CREDENTIALS',
+      'Invalid email/mobile number or password.'
+    );
+  }
+
+  const expiresIn = input.rememberMe ? 30 * 24 * 60 * 60 : 24 * 60 * 60;
+  const token = signJwt(
+    {
+      sub: account._id.toString(),
+      email: account.email,
+      role: account.role
+    },
+    expiresIn
+  );
+
+  return {
+    token,
+    user: toAuthUserDTO(account),
+    requiresOtpVerification: !account.isVerified
+  };
+}
+
+export async function requestOtp(rawBody: unknown): Promise<{
+  sent: boolean;
+  expiresInMinutes: number;
+  channel: string;
+  devOtpPreview?: string;
+}> {
+  const parsed = otpRequestSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    throw new AuthServiceError(
+      400,
+      'VALIDATION_ERROR',
+      parsed.error.issues[0]?.message || 'Invalid OTP request.'
+    );
+  }
+
+  const account = await findByIdentifier(parsed.data.identifier);
+  if (!account) {
+    throw new AuthServiceError(404, 'ACCOUNT_NOT_FOUND', 'No account found for that identifier.');
+  }
+
+  const otp = generateSixDigitOtp();
+  account.otpCodeHash = hashOtp(otp);
+  account.otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
+  await account.save();
+
+  return {
+    sent: true,
+    expiresInMinutes: 10,
+    channel: parsed.data.channel,
+    ...(isProduction() ? {} : { devOtpPreview: otp })
+  };
+}
+
+export async function verifyOtp(rawBody: unknown): Promise<AuthSessionPayload> {
+  const parsed = otpVerifySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    throw new AuthServiceError(
+      400,
+      'VALIDATION_ERROR',
+      parsed.error.issues[0]?.message || 'Invalid OTP verification request.'
+    );
+  }
+
+  const account = await findByIdentifier(parsed.data.identifier);
+  if (!account) {
+    throw new AuthServiceError(404, 'ACCOUNT_NOT_FOUND', 'No account found for that identifier.');
+  }
+
+  if (!account.otpCodeHash || !account.otpExpiresAt) {
+    throw new AuthServiceError(
+      400,
+      'OTP_NOT_REQUESTED',
+      'No active verification code found. Please request a new OTP.'
+    );
+  }
+
+  if (account.otpExpiresAt.getTime() < Date.now()) {
+    throw new AuthServiceError(
+      400,
+      'OTP_EXPIRED',
+      'Your verification code has expired. Please request a new OTP.'
+    );
+  }
+
+  if (hashOtp(parsed.data.otp) !== account.otpCodeHash) {
+    throw new AuthServiceError(400, 'OTP_INVALID', 'Incorrect 6-digit verification code.');
+  }
+
+  account.isVerified = true;
+  account.otpCodeHash = undefined;
+  account.otpExpiresAt = undefined;
+  await account.save();
+
+  const age = computeAgeFromDob(account.dateOfBirth);
+  if (typeof age === 'number' && age < 18 && parsed.data.parentalConsentConfirmed) {
+    await StudentProfile.findOneAndUpdate(
+      { userId: account._id.toString() },
+      { $set: { parentalConsentVerified: true } }
+    );
+  }
+
+  const token = signJwt({
+    sub: account._id.toString(),
+    email: account.email,
+    role: account.role
+  });
+
+  return {
+    token,
+    user: toAuthUserDTO(account),
+    requiresOtpVerification: false
+  };
+}
+
+export async function getAuthMe(userId: string) {
+  const account = await AuthAccount.findById(userId);
+  if (!account) {
+    throw new AuthServiceError(404, 'ACCOUNT_NOT_FOUND', 'Authenticated user not found.');
+  }
+
+  const profileData = await getStudentProfileWithResult(userId);
+  return {
+    user: toAuthUserDTO(account),
+    profile: profileData.profile.toJSON(),
+    assessmentResult: profileData.assessmentResult
+      ? profileData.assessmentResult.toJSON()
+      : null,
+    requiresParentalConsent: profileData.requiresParentalConsent
+  };
+}
+
+function mapPersonaLevels(persona: string): {
+  educationLevel: OpportunityLevel;
+  targetLevel: OpportunityLevel;
+} {
+  switch (persona) {
+    case 'college_student':
+      return { educationLevel: 'UG', targetLevel: 'PG' };
+    case 'recent_graduate':
+      return { educationLevel: 'PG', targetLevel: 'PG' };
+    case 'parent_guardian':
+      return { educationLevel: 'SCHOOL', targetLevel: 'UG' };
+    case 'school_student':
+    default:
+      return { educationLevel: 'SCHOOL', targetLevel: 'UG' };
+  }
+}
+
+export async function saveOnboardingProfile(userId: string, rawBody: unknown) {
+  const parsed = onboardingProfileSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    throw new AuthServiceError(
+      400,
+      'VALIDATION_ERROR',
+      parsed.error.issues[0]?.message || 'Invalid onboarding profile details.',
+      parsed.error.issues
+    );
+  }
+
+  const account = await AuthAccount.findById(userId);
+  if (!account) {
+    throw new AuthServiceError(404, 'ACCOUNT_NOT_FOUND', 'Authenticated user not found.');
+  }
+
+  const input = parsed.data;
+  const levels = mapPersonaLevels(input.persona);
+
+  account.persona = input.persona;
+  account.onboardingCompleted = true;
+  await account.save();
+
+  const existing = await StudentProfile.findOne({ userId });
+  const age = computeAgeFromDob(account.dateOfBirth) ?? existing?.age;
+
+  const targetCountries =
+    input.targetCountries && input.targetCountries.length > 0
+      ? input.targetCountries
+      : input.learningGoals.includes('Study Abroad')
+        ? ['Germany', 'Japan', 'Canada', 'India']
+        : ['India'];
+
+  const profileResult = await upsertStudentProfile(userId, {
+    userId,
+    fullName: account.fullName,
+    age,
+    educationLevel: levels.educationLevel,
+    targetLevel: levels.targetLevel,
+    stream: input.degreeOrFocus,
+    academicPercentage: input.academicPercentage ?? existing?.academicPercentage ?? 82,
+    familyIncome: input.familyIncome ?? existing?.familyIncome,
+    nationality: existing?.nationality || 'India',
+    state: input.state ?? existing?.state ?? 'Kerala',
+    targetCountries,
+    uploadedDocuments: existing?.uploadedDocuments ?? [],
+    parentalConsentVerified: existing?.parentalConsentVerified ?? false,
+    persona: input.persona,
+    institutionName: input.institutionName,
+    degreeOrFocus: input.degreeOrFocus,
+    expectedYear: input.expectedYear,
+    learningGoals: input.learningGoals,
+    preferredLanguage: input.preferredLanguage
+  });
+
+  return {
+    user: toAuthUserDTO(account),
+    profile: profileResult.profile.toJSON(),
+    requiresParentalConsent: profileResult.requiresParentalConsent
+  };
+}

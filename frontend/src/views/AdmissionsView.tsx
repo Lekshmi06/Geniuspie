@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import type { UniversityProgramDTO } from '@geniuspie/shared';
-import { Search, ExternalLink, Sparkles, BookmarkPlus, RotateCcw } from 'lucide-react';
+import { Search, ExternalLink, Sparkles, BookmarkPlus, RotateCcw, Eye, X } from 'lucide-react';
 import { fetchAdmissionsPrograms, addToTracker } from '../api/unified-os.api';
 import { detectCountryInQuery } from '../utils/countrySearch';
 
@@ -21,6 +21,7 @@ const BASE_COUNTRY_OPTIONS = [
 
 interface AdmissionsViewProps {
   initialSearch?: string;
+  compactHeader?: boolean;
 }
 
 const MONOGRAM_COLORS = [
@@ -30,7 +31,10 @@ const MONOGRAM_COLORS = [
   'bg-slate-800 text-white'
 ];
 
-export const AdmissionsView: React.FC<AdmissionsViewProps> = ({ initialSearch = '' }) => {
+export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
+  initialSearch = '',
+  compactHeader = false
+}) => {
   const [programs, setPrograms] = useState<UniversityProgramDTO[]>([]);
   const [search, setSearch] = useState<string>(initialSearch);
   const [country, setCountry] = useState<string>('');
@@ -41,6 +45,7 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({ initialSearch = 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [savedMap, setSavedMap] = useState<Record<string, boolean>>({});
+  const [selectedProgram, setSelectedProgram] = useState<UniversityProgramDTO | null>(null);
 
   useEffect(() => {
     if (initialSearch) setSearch(initialSearch);
@@ -159,8 +164,8 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({ initialSearch = 
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-              Global Admissions
+            <h2 className={`${compactHeader ? 'text-xl' : 'text-2xl'} font-extrabold text-slate-900 tracking-tight`}>
+              {compactHeader ? 'Admission Recommendations' : 'Global Admissions'}
             </h2>
             {aiMode === 'gemini' && (
               <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold inline-flex items-center gap-1">
@@ -334,33 +339,150 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({ initialSearch = 
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => handleSaveToTracker(prog)}
-                  className="py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <BookmarkPlus className="w-3.5 h-3.5" />
-                  <span>{savedMap[prog.programCode] ? 'Saved' : 'Save to Tracker'}</span>
-                </button>
+              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProgram(prog)}
+                    className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>View Details</span>
+                  </button>
+                  <button
+                    onClick={() => handleSaveToTracker(prog)}
+                    className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    <span>{savedMap[prog.programCode] ? 'Saved' : 'Save'}</span>
+                  </button>
+                </div>
 
                 {prog.applicationUrl ? (
                   <a
                     href={prog.applicationUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
+                    className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
                   >
-                    <span>Official Portal</span>
+                    <span>Apply Now</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 ) : (
-                  <button className="py-2 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-bold">
-                    Requirements
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProgram(prog)}
+                    className="px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-bold cursor-pointer"
+                  >
+                    Details
                   </button>
                 )}
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Program Details Modal */}
+      {selectedProgram && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-xl w-full max-h-[85vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
+                    {selectedProgram.degreeLevel} •{' '}
+                    {selectedProgram.state
+                      ? `${selectedProgram.state}, ${selectedProgram.country}`
+                      : selectedProgram.country}
+                  </span>
+                  {selectedProgram.nriQuotaAvailable && (
+                    <span className="px-2 py-0.5 rounded-full bg-green-100 text-green-700 text-[10px] font-bold">
+                      NRI Quota Available
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-lg font-extrabold text-slate-900 mt-1">
+                  {selectedProgram.universityName}
+                </h3>
+                <p className="text-sm font-semibold text-indigo-600">
+                  {selectedProgram.programName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedProgram(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                aria-label="Close program details"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 rounded-xl p-4 space-y-2 text-xs border border-slate-100">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Tuition Fee</span>
+                <span className="font-bold text-indigo-700">
+                  {selectedProgram.tuitionFee.currency}{' '}
+                  {selectedProgram.tuitionFee.amount.toLocaleString()} /{' '}
+                  {selectedProgram.tuitionFee.period.replace('per_', '')}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Intakes</span>
+                <span className="font-semibold text-slate-800">
+                  {selectedProgram.intakeMonths.join(', ') || 'Annual'}
+                </span>
+              </div>
+            </div>
+
+            {selectedProgram.examRequirements.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Exam Requirements
+                </p>
+                {selectedProgram.examRequirements.map((ex, i) => (
+                  <p key={i} className="text-xs text-slate-700">
+                    • {ex.examName} {ex.minScore ? `(${ex.minScore})` : ''}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            {selectedProgram.documentRequirements.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Required Documents
+                </p>
+                {selectedProgram.documentRequirements.map((doc, i) => (
+                  <p key={i} className="text-xs text-slate-700">
+                    • {doc.documentName} ({doc.isMandatory ? 'Mandatory' : 'Optional'})
+                  </p>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => handleSaveToTracker(selectedProgram)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                {savedMap[selectedProgram.programCode] ? 'Saved to Tracker' : 'Save to Tracker'}
+              </button>
+              {selectedProgram.applicationUrl && (
+                <a
+                  href={selectedProgram.applicationUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <span>Apply Now</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

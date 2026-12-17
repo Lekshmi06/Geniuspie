@@ -1,6 +1,7 @@
 import React from 'react';
-import { Menu, Search, Bell, Crown } from 'lucide-react';
+import { Menu, Search, Bell, Crown, LogOut } from 'lucide-react';
 import { NavItemConfig } from '../../types/navigation';
+import { useAuth } from '../../context/AuthContext';
 
 interface HeaderProps {
   currentNav: NavItemConfig;
@@ -17,6 +18,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSearchChange,
   onQuickNavigateScholarships
 }) => {
+  const { logout } = useAuth();
   return (
     <header className="h-16 bg-white/90 backdrop-blur-md border-b border-slate-200 px-4 lg:px-8 sticky top-0 z-30 flex items-center justify-between shrink-0">
       {/* Left: Mobile hamburger & Page Title */}
@@ -67,6 +69,16 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <Crown className="w-4 h-4 text-amber-400" />
           <span>Premium</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={logout}
+          title="Log Out"
+          className="px-3 py-2 rounded-lg border border-slate-200 hover:border-red-200 hover:bg-red-50 text-slate-600 hover:text-red-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Log Out</span>
         </button>
       </div>
     </header>

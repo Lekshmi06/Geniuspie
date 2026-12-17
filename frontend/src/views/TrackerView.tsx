@@ -1,15 +1,19 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import type { ApplicationTrackerDTO, TrackerStatus } from '@geniuspie/shared';
-import { AlertTriangle, RefreshCw, ArrowRight } from 'lucide-react';
+import { AlertTriangle, RefreshCw, ArrowRight, Plane } from 'lucide-react';
 import {
   getTrackerItems,
   updateTrackerStatus,
+  createConciergeCase,
   ApiClientError
 } from '../api/unified-os.api';
 import { NavItemKey } from '../types/navigation';
 
 interface TrackerViewProps {
   onNavigate?: (view: NavItemKey) => void;
+  initialFilter?: 'ALL' | 'SCHOLARSHIP' | 'ADMISSION';
+  compact?: boolean;
+  onOpenFullTracker?: () => void;
 }
 
 const COLUMNS: Array<{
@@ -57,11 +61,21 @@ const NEXT_STATUS_OPTIONS: Array<{ value: TrackerStatus; label: string }> = [
   { value: 'OFFERED', label: 'Offered' }
 ];
 
-export const TrackerView: React.FC<TrackerViewProps> = ({ onNavigate }) => {
+export const TrackerView: React.FC<TrackerViewProps> = ({
+  onNavigate,
+  initialFilter = 'ALL',
+  compact = false,
+  onOpenFullTracker
+}) => {
   const [items, setItems] = useState<ApplicationTrackerDTO[]>([]);
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'SCHOLARSHIP' | 'ADMISSION'>(initialFilter);
   const [loading, setLoading] = useState<boolean>(true);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTypeFilter(initialFilter);
+  }, [initialFilter]);
 
   const loadItems = useCallback(async () => {
     setLoading(true);
@@ -96,15 +110,22 @@ export const TrackerView: React.FC<TrackerViewProps> = ({ onNavigate }) => {
     }
   };
 
+  const visibleItems = items.filter((item) => {
+    if (typeFilter === 'ALL') return true;
+    return item.itemType === typeFilter;
+  });
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-            Application Tracker
+          <h2 className={`${compact ? 'text-xl' : 'text-2xl'} font-extrabold text-slate-900 tracking-tight`}>
+            {compact ? 'Application Kanban Board' : 'Application Tracker'}
           </h2>
           <p className="text-sm text-slate-500">
-            Track your scholarship &amp; university pipeline with mandatory document checks before submission.
+            {compact
+              ? 'Move saved cards across stages or open the detailed tracker for document checklists.'
+              : 'Detailed scholarship & university application pipeline with document checklists and stage history.'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -115,15 +136,57 @@ export const TrackerView: React.FC<TrackerViewProps> = ({ onNavigate }) => {
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
-          <button
-            onClick={() => onNavigate?.('career-scholarships')}
-            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <span>Browse Scholarships</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          {compact && onOpenFullTracker ? (
+            <button
+              onClick={onOpenFullTracker}
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>Open Full Application Tracker</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <button
+              onClick={() =>
+                onNavigate?.(typeFilter === 'ADMISSION' ? 'admissions' : 'career-scholarships')
+              }
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>{typeFilter === 'ADMISSION' ? 'Browse Admissions' : 'Browse Scholarships'}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
+
+      {!compact && (
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              { id: 'ALL', label: `All Applications (${items.length})` },
+              {
+                id: 'SCHOLARSHIP',
+                label: `Scholarships (${items.filter((i) => i.itemType !== 'ADMISSION').length})`
+              },
+              {
+                id: 'ADMISSION',
+                label: `Admissions (${items.filter((i) => i.itemType === 'ADMISSION').length})`
+              }
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setTypeFilter(tab.id)}
+              className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                typeFilter === tab.id
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {bannerError && (
         <div className="p-4 rounded-2xl bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -148,11 +211,13 @@ export const TrackerView: React.FC<TrackerViewProps> = ({ onNavigate }) => {
       {/* Horizontal 4-Column Kanban */}
       <div className="flex gap-5 overflow-x-auto pb-4">
         {COLUMNS.map((col) => {
-          const colItems = items.filter((item) => col.statuses.includes(item.status));
+          const colItems = visibleItems.filter((item) => col.statuses.includes(item.status));
           return (
             <div
               key={col.id}
-              className={`w-80 shrink-0 rounded-2xl p-4 min-h-[500px] space-y-3 ${col.containerClass}`}
+              className={`w-80 shrink-0 rounded-2xl p-4 ${
+                compact ? 'min-h-[320px]' : 'min-h-[500px]'
+              } space-y-3 ${col.containerClass}`}
             >
               <div className="flex items-center justify-between pb-2 border-b border-slate-200/70">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
@@ -208,6 +273,34 @@ export const TrackerView: React.FC<TrackerViewProps> = ({ onNavigate }) => {
                           ))}
                         </select>
                       </div>
+                      {item.status === 'OFFERED' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await createConciergeCase({
+                                trackerItemId: item.id,
+                                institutionName:
+                                  item.itemType === 'ADMISSION'
+                                    ? 'Admitting University'
+                                    : 'Scholarship Sponsor',
+                                programTitle: item.programId || item.opportunityId || 'Accepted Offer',
+                                country: 'Germany'
+                              });
+                            } catch (err) {
+                              if (!(err instanceof ApiClientError && err.code === 'DUPLICATE_TRACKER_CASE')) {
+                                setBannerError(err instanceof Error ? err.message : 'Could not open concierge.');
+                                return;
+                              }
+                            }
+                            onNavigate?.('concierge');
+                          }}
+                          className="w-full py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Plane className="w-3.5 h-3.5" />
+                          <span>Start Post-Selection Concierge</span>
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>

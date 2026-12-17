@@ -19,19 +19,21 @@ async function runUnifiedOsTests(): Promise<void> {
     }
   }
 
-  console.log('Group 1: Unified Education OS 11-View Navigation:');
+  console.log('Group 1: Unified Education OS 13-Item Navigation Hierarchy:');
 
-  test('NAVIGATION_ITEMS defines all 11 Unified OS routes across 4 categories', () => {
-    assert.strictEqual(NAVIGATION_ITEMS.length, 11);
+  test('NAVIGATION_ITEMS defines all 13 routes across 5 categories', () => {
+    assert.strictEqual(NAVIGATION_ITEMS.length, 13);
     const ids = NAVIGATION_ITEMS.map((i) => i.id);
     const expectedIds = [
       'dashboard',
       'genius-test',
       'career-scholarships',
-      'admissions',
       'tracker',
       'ai-counselor',
       'learn-practice',
+      'admissions',
+      'admissions-tracker',
+      'admissions-ai-counselor',
       'concierge',
       'profile',
       'help-support',
@@ -41,7 +43,9 @@ async function runUnifiedOsTests(): Promise<void> {
       assert(ids.includes(id as typeof ids[number]), `Missing nav route: ${id}`);
     }
     const aiNav = NAVIGATION_ITEMS.find((i) => i.id === 'ai-counselor');
+    const admAiNav = NAVIGATION_ITEMS.find((i) => i.id === 'admissions-ai-counselor');
     assert.strictEqual(aiNav?.hasLiveIndicator, true);
+    assert.strictEqual(admAiNav?.hasLiveIndicator, true);
   });
 
   console.log('\nGroup 2: Typed API Envelope Parsing:');

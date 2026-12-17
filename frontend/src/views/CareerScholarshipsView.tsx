@@ -7,7 +7,10 @@ import {
   ExternalLink,
   BookmarkPlus,
   Sparkles,
-  RotateCcw
+  RotateCcw,
+  Eye,
+  X,
+  BookOpen
 } from 'lucide-react';
 import {
   fetchMatchedOpportunities,
@@ -24,13 +27,29 @@ const COUNTRY_PILLS = ['', 'India', 'USA', 'Germany', 'Japan', 'UK', 'Canada'];
 interface CareerScholarshipsViewProps {
   onNavigate?: (view: NavItemKey) => void;
   onEligibleCountChange?: (count: number) => void;
+  onPrepForScholarship?: (examTag: string) => void;
   initialSearch?: string;
+  compactHeader?: boolean;
+}
+
+function inferExamTagForOpportunity(match: OpportunityMatchResult): string {
+  const hay = `${match.opportunity.code} ${match.opportunity.title}`.toLowerCase();
+  if (hay.includes('mext') || hay.includes('jasso')) return 'MEXT';
+  if (hay.includes('nmms') || hay.includes('lss') || hay.includes('uss') || hay.includes('cm kids')) {
+    return 'NMMS';
+  }
+  if (match.opportunity.country && match.opportunity.country.toLowerCase() !== 'india') {
+    return 'IELTS';
+  }
+  return 'APTITUDE';
 }
 
 export const CareerScholarshipsView: React.FC<CareerScholarshipsViewProps> = ({
   onNavigate,
   onEligibleCountChange,
-  initialSearch = ''
+  onPrepForScholarship,
+  initialSearch = '',
+  compactHeader = false
 }) => {
   const [matches, setMatches] = useState<OpportunityMatchResult[]>([]);
   const [activeTab, setActiveTab] = useState<FilterTab>('all');
@@ -40,6 +59,7 @@ export const CareerScholarshipsView: React.FC<CareerScholarshipsViewProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [savedMap, setSavedMap] = useState<Record<string, boolean>>({});
+  const [selectedMatch, setSelectedMatch] = useState<OpportunityMatchResult | null>(null);
 
   useEffect(() => {
     if (initialSearch) setSearch(initialSearch);
@@ -179,7 +199,7 @@ export const CareerScholarshipsView: React.FC<CareerScholarshipsViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
+            <h2 className={`${compactHeader ? 'text-xl' : 'text-2xl'} font-extrabold text-slate-900 tracking-tight`}>
               Scholarship Matcher
             </h2>
             {aiMode === 'gemini' && (
@@ -348,13 +368,23 @@ export const CareerScholarshipsView: React.FC<CareerScholarshipsViewProps> = ({
               </div>
 
               <div className="pt-4 mt-5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                <button
-                  onClick={() => handleSave(match)}
-                  className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <BookmarkPlus className="w-3.5 h-3.5" />
-                  <span>{savedMap[match.opportunity.code] ? 'Saved' : 'Save to Tracker'}</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMatch(match)}
+                    className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>View Details</span>
+                  </button>
+                  <button
+                    onClick={() => handleSave(match)}
+                    className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    <span>{savedMap[match.opportunity.code] ? 'Saved' : 'Save'}</span>
+                  </button>
+                </div>
 
                 <div className="flex items-center gap-2">
                   {match.opportunity.applicationUrl && (
@@ -362,16 +392,16 @@ export const CareerScholarshipsView: React.FC<CareerScholarshipsViewProps> = ({
                       href={match.opportunity.applicationUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                      className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors"
                     >
-                      <span>Official Portal</span>
+                      <span>Apply Now</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   )}
                   {match.nextAction.type === 'UPLOAD_DOCUMENT' && match.missingDocuments[0] && (
                     <button
                       onClick={() => handleUploadDoc(match.missingDocuments[0]!)}
-                      className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                      className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors cursor-pointer"
                     >
                       {match.nextAction.label}
                     </button>
@@ -388,6 +418,111 @@ export const CareerScholarshipsView: React.FC<CareerScholarshipsViewProps> = ({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Scholarship Details Modal */}
+      {selectedMatch && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-xl w-full max-h-[85vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
+                  {selectedMatch.opportunity.level} • {selectedMatch.opportunity.country}
+                </span>
+                <h3 className="text-lg font-extrabold text-slate-900 mt-0.5">
+                  {selectedMatch.opportunity.title}
+                </h3>
+                <p className="text-xs text-slate-500">{selectedMatch.opportunity.provider}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedMatch(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                aria-label="Close details"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 rounded-xl p-4 space-y-2 text-xs border border-slate-100">
+              <p className="text-slate-700 leading-relaxed">
+                {selectedMatch.opportunity.benefits.summary}
+              </p>
+              <div className="flex justify-between pt-2 border-t border-slate-200/70">
+                <span className="text-slate-500">Award</span>
+                <span className="font-bold text-indigo-700">
+                  {selectedMatch.opportunity.benefits.amountText || 'See Official Portal'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Deadline</span>
+                <span className="font-semibold text-slate-800">
+                  {selectedMatch.opportunity.deadline || 'Rolling'}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Eligibility &amp; Required Documents
+              </p>
+              {selectedMatch.metCriteria.map((c, idx) => (
+                <div key={`m-met-${idx}`} className="flex items-center gap-2 text-xs text-slate-700">
+                  <CheckCircle2 className="w-4 h-4 text-green-500 shrink-0" />
+                  <span>{c.label}</span>
+                </div>
+              ))}
+              {selectedMatch.missingCriteria.map((c, idx) => (
+                <div key={`m-miss-${idx}`} className="flex items-center gap-2 text-xs text-red-600">
+                  <XCircle className="w-4 h-4 text-red-500 shrink-0" />
+                  <span>{c.label}</span>
+                </div>
+              ))}
+              {selectedMatch.opportunity.documentRequirements.map((d, idx) => (
+                <div key={`m-doc-${idx}`} className="text-xs text-slate-600 pl-6">
+                  • {d.documentName} ({d.isMandatory ? 'Mandatory' : 'Optional'})
+                </div>
+              ))}
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const tag = inferExamTagForOpportunity(selectedMatch);
+                  setSelectedMatch(null);
+                  if (onPrepForScholarship) {
+                    onPrepForScholarship(tag);
+                  } else if (onNavigate) {
+                    onNavigate('learn-practice');
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Prep for this Scholarship</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSave(selectedMatch)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                {savedMap[selectedMatch.opportunity.code] ? 'Saved to Tracker' : 'Save to Tracker'}
+              </button>
+              {selectedMatch.opportunity.applicationUrl && (
+                <a
+                  href={selectedMatch.opportunity.applicationUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <span>Apply Now</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

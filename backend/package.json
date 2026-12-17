@@ -17,10 +17,14 @@
     "test:kg": "tsx tests/knowledge-graph-admin.test.ts",
     "test:matching": "tsx tests/matching-and-ai-chat.test.ts",
     "test:governance": "tsx tests/governance-and-hardening.test.ts",
-    "test": "tsx tests/database.test.ts && tsx tests/user.service.test.ts && tsx tests/question.service.test.ts && tsx tests/candidate-session.test.ts && tsx tests/ai-generation.test.ts && tsx tests/result-pipeline.test.ts && tsx tests/knowledge-graph-admin.test.ts && tsx tests/matching-and-ai-chat.test.ts && tsx tests/governance-and-hardening.test.ts",
+    "test:auth": "tsx tests/auth-and-onboarding.test.ts",
+    "test:lms": "tsx tests/lms.test.ts",
+    "test:concierge": "tsx tests/concierge.test.ts",
+    "test": "tsx tests/database.test.ts && tsx tests/user.service.test.ts && tsx tests/question.service.test.ts && tsx tests/candidate-session.test.ts && tsx tests/ai-generation.test.ts && tsx tests/result-pipeline.test.ts && tsx tests/knowledge-graph-admin.test.ts && tsx tests/matching-and-ai-chat.test.ts && tsx tests/governance-and-hardening.test.ts && tsx tests/auth-and-onboarding.test.ts && tsx tests/lms.test.ts && tsx tests/concierge.test.ts",
     "seed:questions": "tsx src/modules/questions/seed.ts",
     "seed:blueprints": "tsx src/scripts/normalize-and-seed-blueprints.ts",
-    "seed:opportunities": "tsx src/scripts/seed-opportunities.ts"
+    "seed:opportunities": "tsx src/scripts/seed-opportunities.ts",
+    "seed:lms": "tsx src/scripts/seed-lms.ts"
   },
   "dependencies": {
     "@geniuspie/shared": "*",

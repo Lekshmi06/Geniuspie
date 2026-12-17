@@ -34,24 +34,39 @@ interface ChatMessageItem {
 interface AiCounselorViewProps {
   latestAttemptId?: string;
   onNavigate?: (view: NavItemKey) => void;
+  compact?: boolean;
+  scope?: 'SCHOLARSHIPS' | 'ADMISSIONS';
 }
 
-const STARTER_PROMPTS = [
+const SCHOLARSHIP_STARTER_PROMPTS = [
   'I am from Kerala with 88% in Class 12 and my family income is 3 lakh.',
-  'Show me B.Tech colleges in Kerala with NRI quota',
+  'Looking for fully funded undergraduate scholarships in Poland.',
   'I am 18 years old looking for scholarship program in Japan.'
+];
+
+const ADMISSIONS_STARTER_PROMPTS = [
+  'Show me B.Tech colleges in Kerala with NRI quota',
+  'Suggest top universities in Germany for Computer Science',
+  'Find undergraduate engineering universities in Japan'
 ];
 
 export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
   latestAttemptId,
-  onNavigate
+  onNavigate,
+  compact = false,
+  scope = 'SCHOLARSHIPS'
 }) => {
+  const starterPrompts =
+    scope === 'ADMISSIONS' ? ADMISSIONS_STARTER_PROMPTS : SCHOLARSHIP_STARTER_PROMPTS;
+
   const [messages, setMessages] = useState<ChatMessageItem[]>([
     {
       id: 'welcome-msg',
       role: 'assistant',
       content:
-        'Hi! I am your GeniusPie AI Career & Scholarship Counselor. Share your academic marks, state, family income, or target country, and I will match you strictly against verified opportunities in our Knowledge Graph.'
+        scope === 'ADMISSIONS'
+          ? 'Hi! I am your GeniusPie Admissions AI Counselor. Ask about colleges, universities, B.Tech NRI quotas in Kerala, or degree programs abroad (Germany, Japan, USA, Canada) and I will find live verified programs.'
+          : 'Hi! I am your GeniusPie AI Scholarship Counselor. Share your academic marks, state, family income, or target country, and I will match you against live and verified scholarships.'
     }
   ]);
   const [input, setInput] = useState<string>('');
@@ -356,7 +371,11 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
   );
 
   return (
-    <div className="max-w-5xl mx-auto h-[calc(100vh-8.5rem)] flex flex-col">
+    <div
+      className={`max-w-7xl mx-auto flex flex-col ${
+        compact ? 'h-[480px]' : 'max-w-5xl h-[calc(100vh-8.5rem)]'
+      }`}
+    >
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex-1 flex flex-col overflow-hidden">
         {/* Chat Header */}
         <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -366,7 +385,9 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                AI Career &amp; Scholarship Counselor
+                {scope === 'ADMISSIONS'
+                  ? 'Admissions AI Counselor'
+                  : 'Scholarship AI Counselor'}
               </h2>
               <p className="text-xs text-green-600 font-medium flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
@@ -488,7 +509,7 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
           )}
 
           <div className="flex flex-wrap gap-2">
-            {STARTER_PROMPTS.map((prompt, idx) => (
+            {starterPrompts.map((prompt, idx) => (
               <button
                 key={idx}
                 onClick={() => handleSend(prompt)}

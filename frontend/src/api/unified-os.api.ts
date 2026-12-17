@@ -14,8 +14,53 @@ import type {
   OpportunityDTO,
   AssessmentResultDTO,
   SourceRegistryDTO,
-  IngestionRunSummaryDTO
+  IngestionRunSummaryDTO,
+  AuthSessionPayload,
+  AuthUserDTO,
+  RegisterInput,
+  LoginInput,
+  OtpRequestInput,
+  OtpVerifyInput,
+  OnboardingProfileInput,
+  ScholarshipCourseCategory,
+  ScholarshipCourseSummaryDTO,
+  MockSubmitResponseDTO,
+  ConciergeCaseDTO,
+  ConciergeStage,
+  CreateConciergeCaseRequest
 } from '@geniuspie/shared';
+
+const AUTH_TOKEN_STORAGE_KEY = 'geniuspie_auth_token';
+let unauthorizedCallback: (() => void) | null = null;
+
+export function getStoredAuthToken(): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors in SSR/test
+  }
+  return null;
+}
+
+export function setStoredAuthToken(token: string | null): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      if (token) {
+        window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+      } else {
+        window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function setUnauthorizedHandler(cb: (() => void) | null): void {
+  unauthorizedCallback = cb;
+}
 
 export class ApiClientError extends Error {
   public readonly code: string;
@@ -67,18 +112,94 @@ async function apiRequest<T>(
   extraHeaders: Record<string, string> = {}
 ): Promise<T> {
   const url = `${getApiBaseUrl()}${path}`;
+  const token = getStoredAuthToken();
+  const authHeaders: Record<string, string> = token
+    ? { Authorization: `Bearer ${token}` }
+    : { 'x-user-id': 'demo-student' };
+
   const response = await fetch(url, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      'x-user-id': 'demo-student',
+      ...authHeaders,
       ...extraHeaders,
       ...(options.headers as Record<string, string> | undefined)
     }
   });
 
+  if (
+    response.status === 401 &&
+    !path.startsWith('/auth/login') &&
+    !path.startsWith('/auth/register') &&
+    !path.startsWith('/auth/otp')
+  ) {
+    setStoredAuthToken(null);
+    if (unauthorizedCallback) {
+      unauthorizedCallback();
+    }
+  }
+
   const json = (await response.json()) as MobileApiEnvelope<T>;
   return parseApiEnvelope(json, response.status);
+}
+
+// ============================================================
+// Auth & Onboarding APIs
+// ============================================================
+
+export async function registerUser(payload: RegisterInput): Promise<AuthSessionPayload> {
+  return apiRequest<AuthSessionPayload>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function loginUser(payload: LoginInput): Promise<AuthSessionPayload> {
+  return apiRequest<AuthSessionPayload>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function requestOtpCode(payload: OtpRequestInput): Promise<{
+  sent: boolean;
+  expiresInMinutes: number;
+  channel: string;
+  devOtpPreview?: string;
+}> {
+  return apiRequest('/auth/otp/request', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function verifyOtpCode(payload: OtpVerifyInput): Promise<AuthSessionPayload> {
+  return apiRequest<AuthSessionPayload>('/auth/otp/verify', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export interface AuthMeResponse {
+  user: AuthUserDTO;
+  profile: StudentProfileDTO;
+  assessmentResult: AssessmentResultDTO | null;
+  requiresParentalConsent: boolean;
+}
+
+export async function fetchAuthMe(): Promise<AuthMeResponse> {
+  return apiRequest<AuthMeResponse>('/auth/me');
+}
+
+export async function saveOnboarding(payload: OnboardingProfileInput): Promise<{
+  user: AuthUserDTO;
+  profile: StudentProfileDTO;
+  requiresParentalConsent: boolean;
+}> {
+  return apiRequest('/auth/onboarding', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
 }
 
 export interface ProfileBundleResponse {
@@ -292,5 +413,103 @@ export async function runAdminIngestion(): Promise<{
     '/admin/ingestion/run',
     { method: 'POST', body: JSON.stringify({}) },
     { 'x-user-role': 'admin', 'x-user-id': 'admin-console' }
+  );
+}
+
+// ============================================================
+// Scholarship LMS & Coaching APIs
+// ============================================================
+
+export async function fetchLmsCourses(params?: {
+  category?: ScholarshipCourseCategory;
+  examTag?: string;
+  recommended?: boolean;
+}): Promise<{ count: number; courses: ScholarshipCourseSummaryDTO[] }> {
+  const qs = new URLSearchParams();
+  if (params?.category) qs.set('category', params.category);
+  if (params?.examTag) qs.set('examTag', params.examTag);
+  if (params?.recommended) qs.set('recommended', 'true');
+  const query = qs.toString();
+  return apiRequest<{ count: number; courses: ScholarshipCourseSummaryDTO[] }>(
+    `/lms/courses${query ? `?${query}` : ''}`
+  );
+}
+
+export async function fetchLmsCourseDetail(courseId: string): Promise<{
+  course: ScholarshipCourseSummaryDTO;
+}> {
+  return apiRequest<{ course: ScholarshipCourseSummaryDTO }>(
+    `/lms/courses/${encodeURIComponent(courseId)}`
+  );
+}
+
+export async function toggleLmsModule(
+  courseId: string,
+  moduleId: string
+): Promise<{
+  courseId: string;
+  moduleId: string;
+  completed: boolean;
+  completedModuleIds: string[];
+}> {
+  return apiRequest(`/lms/courses/${encodeURIComponent(courseId)}/modules/${encodeURIComponent(moduleId)}/toggle`, {
+    method: 'POST',
+    body: JSON.stringify({})
+  });
+}
+
+export async function submitLmsMockTest(
+  courseId: string,
+  answers: Array<{ questionId: string; selectedIndex: number }>
+): Promise<MockSubmitResponseDTO> {
+  return apiRequest<MockSubmitResponseDTO>(
+    `/lms/courses/${encodeURIComponent(courseId)}/mock-submit`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ answers })
+    }
+  );
+}
+
+// ============================================================
+// Post-Selection Concierge APIs
+// ============================================================
+
+export async function fetchConciergeCases(): Promise<{
+  count: number;
+  cases: ConciergeCaseDTO[];
+}> {
+  return apiRequest<{ count: number; cases: ConciergeCaseDTO[] }>('/concierge/cases');
+}
+
+export async function createConciergeCase(
+  payload: CreateConciergeCaseRequest
+): Promise<{ case: ConciergeCaseDTO }> {
+  return apiRequest<{ case: ConciergeCaseDTO }>('/concierge/cases', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function toggleConciergeChecklist(
+  caseId: string,
+  itemId: string
+): Promise<{ case: ConciergeCaseDTO }> {
+  return apiRequest<{ case: ConciergeCaseDTO }>(
+    `/concierge/cases/${encodeURIComponent(caseId)}/checklist/${encodeURIComponent(itemId)}/toggle`,
+    { method: 'POST', body: JSON.stringify({}) }
+  );
+}
+
+export async function updateConciergeStage(
+  caseId: string,
+  stage: ConciergeStage
+): Promise<{ case: ConciergeCaseDTO }> {
+  return apiRequest<{ case: ConciergeCaseDTO }>(
+    `/concierge/cases/${encodeURIComponent(caseId)}/stage`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ stage })
+    }
   );
 }

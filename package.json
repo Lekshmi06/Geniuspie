@@ -25,8 +25,11 @@
     "test:kg": "npm run test:kg --workspace=backend",
     "test:matching": "npm run test:matching --workspace=backend",
     "test:governance": "npm run test:governance --workspace=backend",
+    "test:auth": "npm run test:auth --workspace=backend",
+    "test:lms": "npm run test:lms --workspace=backend",
+    "test:concierge": "npm run test:concierge --workspace=backend",
     "test:frontend": "npm run test --workspace=frontend",
-    "test": "npm run test:shared && npm run test:user && npm run test:db && npm run test:questions && npm run test:session && npm run test:ai && npm run test:results && npm run test:kg && npm run test:matching && npm run test:governance && npm run test:frontend",
+    "test": "npm run test:shared && npm run test:user && npm run test:db && npm run test:questions && npm run test:session && npm run test:ai && npm run test:results && npm run test:kg && npm run test:matching && npm run test:governance && npm run test:auth && npm run test:lms && npm run test:concierge && npm run test:frontend",
     "seed:questions": "npm run seed:questions --workspace=backend"
   },
   "keywords": [],

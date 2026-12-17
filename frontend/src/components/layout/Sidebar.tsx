@@ -24,8 +24,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const categories: Array<{ key: NavCategoryKey; title: string }> = [
     { key: 'my-profile', title: 'My Profile' },
+    { key: 'genius-test', title: 'Genius Test' },
     { key: 'discover-apply', title: 'Discover & Apply' },
-    { key: 'services-prep', title: 'Services & Prep' },
+    { key: 'admissions', title: 'Admissions' },
     { key: 'system', title: 'System' }
   ];
 

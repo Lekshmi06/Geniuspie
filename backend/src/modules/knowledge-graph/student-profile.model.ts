@@ -17,6 +17,12 @@ export interface IStudentProfileDocument extends Document {
   targetLevel?: OpportunityLevel;
   uploadedDocuments: string[];
   parentalConsentVerified: boolean;
+  persona?: string;
+  institutionName?: string;
+  degreeOrFocus?: string;
+  expectedYear?: string;
+  learningGoals?: string[];
+  preferredLanguage?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -41,7 +47,13 @@ const studentProfileSchema = new Schema<IStudentProfileDocument>(
     targetCountries: { type: [String], default: [] },
     targetLevel: { type: String, enum: OPPORTUNITY_LEVELS },
     uploadedDocuments: { type: [String], default: [] },
-    parentalConsentVerified: { type: Boolean, default: false }
+    parentalConsentVerified: { type: Boolean, default: false },
+    persona: { type: String, trim: true },
+    institutionName: { type: String, trim: true },
+    degreeOrFocus: { type: String, trim: true },
+    expectedYear: { type: String, trim: true },
+    learningGoals: { type: [String], default: [] },
+    preferredLanguage: { type: String, trim: true }
   },
   {
     timestamps: true,

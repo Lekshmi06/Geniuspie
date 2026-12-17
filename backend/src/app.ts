@@ -11,6 +11,9 @@ import { governanceRouter } from './modules/governance';
 import { profileRouter, trackerRouter } from './modules/knowledge-graph';
 import { opportunitiesMatchRouter, admissionsRouter } from './modules/matching';
 import { aiCounselorRouter } from './modules/ai-counselor';
+import { authRouter, optionalAuthMiddleware } from './modules/auth';
+import { lmsRouter } from './modules/lms';
+import { conciergeRouter } from './modules/concierge';
 import {
   generalApiLimiter,
   aiRateLimiter,
@@ -58,12 +61,13 @@ export const createApp = (): Application => {
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true }));
 
-  // Tiered rate limiting
-  app.use('/api/v1', generalApiLimiter);
+  // Tiered rate limiting & JWT extraction
+  app.use('/api/v1', generalApiLimiter, optionalAuthMiddleware);
   app.use('/api/v1/ai', aiRateLimiter);
 
   // Routes
   app.use('/api/v1', healthRouter);
+  app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/questions', questionRouter);
   app.use('/api/v1/ai', aiGenerationRouter);
   app.use('/api/v1/attempts', attemptsRouter);
@@ -75,6 +79,8 @@ export const createApp = (): Application => {
   app.use('/api/v1/opportunities', liveSearchAiRateLimiter, opportunitiesMatchRouter);
   app.use('/api/v1/admissions', liveSearchAiRateLimiter, admissionsRouter);
   app.use('/api/v1/ai', aiCounselorRouter);
+  app.use('/api/v1/lms', lmsRouter);
+  app.use('/api/v1/concierge', conciergeRouter);
 
   // Fallback 404 handler
   app.use((_req, res) => {

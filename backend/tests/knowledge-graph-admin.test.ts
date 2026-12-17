@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 dotenv.config({ path: 'backend/.env' });
+process.env.NODE_ENV = 'test';
 
 import assert from 'assert';
 import type { Server } from 'http';

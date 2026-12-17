@@ -165,7 +165,13 @@ export const upsertStudentProfileSchema = z.object({
   targetCountries: z.array(z.string()).default([]),
   targetLevel: opportunityLevelSchema.optional(),
   uploadedDocuments: z.array(z.string()).default([]),
-  parentalConsentVerified: z.boolean().default(false)
+  parentalConsentVerified: z.boolean().default(false),
+  persona: z.string().trim().optional(),
+  institutionName: z.string().trim().optional(),
+  degreeOrFocus: z.string().trim().optional(),
+  expectedYear: z.string().trim().optional(),
+  learningGoals: z.array(z.string()).optional(),
+  preferredLanguage: z.string().trim().optional()
 });
 
 export type UpsertStudentProfileInput = z.infer<typeof upsertStudentProfileSchema>;

@@ -9,8 +9,8 @@ import { WelcomeView } from '../../views/WelcomeView';
 import { ProfileSetupView } from '../../views/ProfileSetupView';
 import { DashboardView } from '../../views/DashboardView';
 import { GeniusTestView } from '../../views/GeniusTestView';
-import { CareerScholarshipsView } from '../../views/CareerScholarshipsView';
-import { AdmissionsView } from '../../views/AdmissionsView';
+import { ScholarshipsHubView } from '../../views/ScholarshipsHubView';
+import { AdmissionsHubView } from '../../views/AdmissionsHubView';
 import { TrackerView } from '../../views/TrackerView';
 import { AiCounselorView } from '../../views/AiCounselorView';
 import { LearnPracticeView } from '../../views/LearnPracticeView';
@@ -28,6 +28,7 @@ export const AppShell: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [eligibleCount, setEligibleCount] = useState<number | undefined>(undefined);
   const [globalSearch, setGlobalSearch] = useState<string>('');
+  const [lmsExamTag, setLmsExamTag] = useState<string | undefined>(undefined);
 
   const [healthData, setHealthData] = useState<HealthCheckResponse | null>(null);
   const [healthLoading, setHealthLoading] = useState<boolean>(false);
@@ -143,20 +144,58 @@ export const AppShell: React.FC = () => {
         );
       case 'career-scholarships':
         return (
-          <CareerScholarshipsView
+          <ScholarshipsHubView
             onNavigate={(view) => setActiveView(view)}
             onEligibleCountChange={setEligibleCount}
+            onPrepForScholarship={(examTag) => {
+              setLmsExamTag(examTag);
+              setActiveView('learn-practice');
+            }}
             initialSearch={globalSearch}
           />
         );
-      case 'admissions':
-        return <AdmissionsView initialSearch={globalSearch} />;
       case 'tracker':
-        return <TrackerView onNavigate={(view) => setActiveView(view)} />;
+        return (
+          <TrackerView
+            initialFilter="SCHOLARSHIP"
+            onNavigate={(view) => setActiveView(view)}
+          />
+        );
       case 'ai-counselor':
-        return <AiCounselorView onNavigate={(view) => setActiveView(view)} />;
+        return (
+          <AiCounselorView
+            scope="SCHOLARSHIPS"
+            onNavigate={(view) => setActiveView(view)}
+          />
+        );
+      case 'admissions':
+        return (
+          <AdmissionsHubView
+            onNavigate={(view) => setActiveView(view)}
+            initialSearch={globalSearch}
+          />
+        );
+      case 'admissions-tracker':
+        return (
+          <TrackerView
+            initialFilter="ADMISSION"
+            onNavigate={(view) => setActiveView(view)}
+          />
+        );
+      case 'admissions-ai-counselor':
+        return (
+          <AiCounselorView
+            scope="ADMISSIONS"
+            onNavigate={(view) => setActiveView(view)}
+          />
+        );
       case 'learn-practice':
-        return <LearnPracticeView />;
+        return (
+          <LearnPracticeView
+            initialExamTag={lmsExamTag}
+            onClearExamTag={() => setLmsExamTag(undefined)}
+          />
+        );
       case 'concierge':
         return <ConciergeView />;
       case 'profile':

@@ -6,6 +6,7 @@ import {
   RawOpportunityStaging
 } from '../modules/knowledge-graph';
 import { SourceRegistry } from '../modules/governance';
+import { seedLmsCourses } from './seed-lms';
 
 const SEED_SOURCES = [
   {
@@ -922,8 +923,10 @@ export async function seedOpportunities(): Promise<void> {
     sourcesUpserted += 1;
   }
 
+  const lmsUpserted = await seedLmsCourses();
+
   console.log(
-    `[Seed Opportunities] Complete: ${oppUpserted} Opportunities upserted, ${progUpserted} UniversityPrograms upserted, ${stagingInserted} new RawOpportunityStaging items created, ${sourcesUpserted} SourceRegistry portals upserted.`
+    `[Seed Opportunities] Complete: ${oppUpserted} Opportunities upserted, ${progUpserted} UniversityPrograms upserted, ${stagingInserted} new RawOpportunityStaging items created, ${sourcesUpserted} SourceRegistry portals upserted, ${lmsUpserted} LMS courses upserted.`
   );
 
   await disconnectDatabase();

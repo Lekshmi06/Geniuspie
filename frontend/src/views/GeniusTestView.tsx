@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { getStoredAuthToken } from '../api/unified-os.api';
 import {
   Sparkles,
   Brain,
@@ -69,8 +70,11 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
     setLoadingQuestions(true);
     setLoadError(null);
     try {
+      const token = getStoredAuthToken();
       const endpoint = `${effectiveApiUrl}/questions/candidate-session?previewDrafts=true&codePrefix=AI-GEN-20261104-&limit=30`;
-      const res = await fetch(endpoint);
+      const res = await fetch(endpoint, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined
+      });
       if (!res.ok) {
         const errorBody = await res.json().catch(() => null);
         throw new Error(errorBody?.message || `Server returned HTTP ${res.status}`);
@@ -167,9 +171,13 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
         isQaReviewMode
       };
 
+      const token = getStoredAuthToken();
       const res = await fetch(`${effectiveApiUrl}/questions/submit-session`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify(payload)
       }).catch(() => null);
 
@@ -247,6 +255,39 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               >
                 {loadingQuestions ? 'Connecting Bank...' : 'Start Assessment (30 Items)'}
               </Button>
+            </div>
+          </div>
+        </div>
+
+        {/* Test Types Overview */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+          <div>
+            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
+              Test Types Overview
+            </span>
+            <h3 className="text-lg font-extrabold text-slate-900 mt-0.5">
+              Cognitive &amp; Aptitude Dimensions Covered
+            </h3>
+            <p className="text-xs text-slate-500">
+              Your Genius Test session adapts by age blueprint (7–12 Junior / 13+ Standard) across core reasoning domains and syncs your top strengths with Scholarship &amp; Admission matching.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+              <p className="font-bold text-slate-900">Logical Deduction</p>
+              <p className="text-slate-500">Conditional rules, analogies, classification &amp; multi-step reasoning.</p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+              <p className="font-bold text-slate-900">Visual &amp; Spatial</p>
+              <p className="text-slate-500">Matrix patterns, geometric transformations &amp; visual sequences.</p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+              <p className="font-bold text-slate-900">Quantitative</p>
+              <p className="text-slate-500">Number sequences, ratios &amp; mathematical data interpretation.</p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+              <p className="font-bold text-slate-900">Working Memory</p>
+              <p className="text-slate-500">Sequence recall, pattern retention &amp; verbal comprehension.</p>
             </div>
           </div>
         </div>

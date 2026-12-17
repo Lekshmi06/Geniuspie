@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { sendApiResponse } from '../questions/response.helper';
+import { isDevHeaderAuthAllowed, RequestWithAuth } from '../auth/auth.middleware';
 import {
   getStudentProfileWithResult,
   upsertStudentProfile,
@@ -15,9 +16,15 @@ import {
 } from './tracker.service';
 
 export function resolveCandidateUserId(req: Request): string {
-  const headerId = req.header('x-user-id');
-  if (headerId && headerId.trim().length > 0) {
-    return headerId.trim();
+  const authReq = req as RequestWithAuth;
+  if (authReq.authUser?.userId) {
+    return authReq.authUser.userId;
+  }
+  if (isDevHeaderAuthAllowed()) {
+    const headerId = req.header('x-user-id');
+    if (headerId && headerId.trim().length > 0) {
+      return headerId.trim();
+    }
   }
   return 'demo-student';
 }

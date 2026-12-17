@@ -14,6 +14,7 @@ import {
 import { NavItemConfig } from '../types/navigation';
 
 export const NAVIGATION_ITEMS: NavItemConfig[] = [
+  // My Profile
   {
     id: 'dashboard',
     label: 'Dashboard',
@@ -21,57 +22,80 @@ export const NAVIGATION_ITEMS: NavItemConfig[] = [
     icon: LayoutDashboard,
     category: 'my-profile'
   },
+
+  // Genius Test
   {
     id: 'genius-test',
     label: 'Genius Test',
     description: 'Cognitive & aptitude assessment runner',
     icon: Sparkles,
     badge: 'Core',
-    category: 'my-profile'
+    category: 'genius-test'
   },
+
+  // Discover & Apply (Scholarships)
   {
     id: 'career-scholarships',
     label: 'Scholarships',
-    description: 'Verified scholarships & deterministic match %',
+    description: 'Unified Scholarship Hub: AI Counselor, Matcher & Kanban',
     icon: GraduationCap,
-    category: 'discover-apply'
-  },
-  {
-    id: 'admissions',
-    label: 'Admissions',
-    description: 'University programs, NRI quotas & deadlines',
-    icon: Landmark,
     category: 'discover-apply'
   },
   {
     id: 'tracker',
     label: 'Application Tracker',
-    description: 'Kanban pipeline with document verification',
+    description: 'Detailed scholarship application tracker & document checklists',
     icon: KanbanSquare,
     category: 'discover-apply'
   },
   {
     id: 'ai-counselor',
     label: 'AI Counselor',
-    description: 'Conversational scholarship matcher & guidance',
+    description: 'Scholarship AI Counselor & live eligibility matcher',
     icon: Bot,
     hasLiveIndicator: true,
-    category: 'services-prep'
+    category: 'discover-apply'
   },
   {
     id: 'learn-practice',
     label: 'LMS & Coaching',
-    description: 'Exam prep modules & adaptive practice',
+    description: 'Exam & scholarship syllabus, prep modules & results',
     icon: BookOpen,
-    category: 'services-prep'
+    category: 'discover-apply'
+  },
+
+  // Admissions
+  {
+    id: 'admissions',
+    label: 'Admissions',
+    description: 'Unified Admissions Hub: AI Counselor, Programs & Kanban',
+    icon: Landmark,
+    category: 'admissions'
+  },
+  {
+    id: 'admissions-tracker',
+    label: 'Application Tracker',
+    description: 'Detailed university admissions tracker & checklists',
+    icon: KanbanSquare,
+    category: 'admissions'
+  },
+  {
+    id: 'admissions-ai-counselor',
+    label: 'AI Counselor',
+    description: 'Admissions AI Counselor & university program finder',
+    icon: Bot,
+    hasLiveIndicator: true,
+    category: 'admissions'
   },
   {
     id: 'concierge',
     label: 'Post-Selection',
-    description: 'Visa, housing, forex & mentor concierge',
+    description: 'Ongoing admissions, onboarding, visa checklist & accommodation',
     icon: Briefcase,
-    category: 'services-prep'
+    category: 'admissions'
   },
+
+  // System
   {
     id: 'profile',
     label: 'Profile Settings',
@@ -89,7 +113,7 @@ export const NAVIGATION_ITEMS: NavItemConfig[] = [
   {
     id: 'admin-data-ops',
     label: 'Data Ops',
-    description: 'Admin staging queue & human verification',
+    description: 'Admin staging queue & automated portal health worker',
     icon: DatabaseZap,
     badge: 'Admin',
     category: 'system'

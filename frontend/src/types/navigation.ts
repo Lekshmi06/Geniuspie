@@ -4,10 +4,12 @@ export type NavItemKey =
   | 'dashboard'
   | 'genius-test'
   | 'career-scholarships'
-  | 'admissions'
   | 'tracker'
   | 'ai-counselor'
   | 'learn-practice'
+  | 'admissions'
+  | 'admissions-tracker'
+  | 'admissions-ai-counselor'
   | 'concierge'
   | 'profile'
   | 'help-support'
@@ -15,8 +17,9 @@ export type NavItemKey =
 
 export type NavCategoryKey =
   | 'my-profile'
+  | 'genius-test'
   | 'discover-apply'
-  | 'services-prep'
+  | 'admissions'
   | 'system';
 
 export interface NavItemConfig {
