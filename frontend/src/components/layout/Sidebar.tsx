@@ -1,7 +1,8 @@
 import React from 'react';
-import { X, PieChart } from 'lucide-react';
+import { X } from 'lucide-react';
 import { NAVIGATION_ITEMS } from '../../config/navigation';
 import { NavItemKey, NavCategoryKey } from '../../types/navigation';
+import { GeniusPieLogo } from '../auth/GeniusPieLogo';
 
 interface SidebarProps {
   activeView: NavItemKey;
@@ -11,6 +12,7 @@ interface SidebarProps {
   eligibleCount?: number;
   candidateName?: string;
   candidateSubtitle?: string;
+  userRole?: string;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -20,7 +22,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onClose,
   eligibleCount,
   candidateName = 'Alex Rivera',
-  candidateSubtitle = 'Class 12 • Science'
+  candidateSubtitle = 'Class 12 • Science',
+  userRole
 }) => {
   const categories: Array<{ key: NavCategoryKey; title: string }> = [
     { key: 'my-profile', title: 'My Profile' },
@@ -53,15 +56,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         } lg:static lg:z-auto shrink-0`}
       >
         {/* Brand Header */}
-        <div className="h-16 px-6 border-b border-slate-100 flex items-center justify-between shrink-0">
-          <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-sm">
-              <PieChart className="w-5 h-5" />
-            </div>
-            <span className="text-xl font-extrabold text-slate-900 tracking-tight">
-              GeniusPie
-            </span>
-          </div>
+        <div className="h-16 px-5 border-b border-slate-100 flex items-center justify-between shrink-0">
+          <GeniusPieLogo showDomain size="sm" />
           <button
             onClick={onClose}
             className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 focus:outline-none"
@@ -74,7 +70,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Navigation list */}
         <div className="flex-1 overflow-y-auto px-3 pb-4">
           {categories.map((category, idx) => {
-            const items = NAVIGATION_ITEMS.filter((item) => item.category === category.key);
+            const items = NAVIGATION_ITEMS.filter(
+              (item) =>
+                item.category === category.key &&
+                (item.id !== 'admin-data-ops' || userRole === 'ADMIN')
+            );
             if (items.length === 0) return null;
 
             return (

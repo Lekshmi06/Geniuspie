@@ -1,19 +1,37 @@
-import React from 'react';
+import React, { useState } from 'react';
+import type { UniversityProgramDTO } from '@geniuspie/shared';
 import { Bot, Landmark, KanbanSquare, Briefcase } from 'lucide-react';
 import { NavItemKey } from '../types/navigation';
-import { AiCounselorView } from './AiCounselorView';
+import { AiCounselorView, CounselorResultsSyncPayload } from './AiCounselorView';
 import { AdmissionsView } from './AdmissionsView';
 import { TrackerView } from './TrackerView';
 
 interface AdmissionsHubViewProps {
   onNavigate: (view: NavItemKey) => void;
   initialSearch?: string;
+  onSelectProgram?: (program: UniversityProgramDTO) => void;
 }
 
 export const AdmissionsHubView: React.FC<AdmissionsHubViewProps> = ({
   onNavigate,
-  initialSearch
+  initialSearch,
+  onSelectProgram
 }) => {
+  const [counselorSync, setCounselorSync] = useState<{
+    syncId: number;
+    query: string;
+    programs: UniversityProgramDTO[];
+    aiMode?: 'gemini' | 'rule-fallback';
+  } | null>(null);
+
+  const handleCounselorResults = (payload: CounselorResultsSyncPayload) => {
+    setCounselorSync({
+      syncId: Date.now(),
+      query: payload.query,
+      programs: payload.matchedPrograms,
+      aiMode: payload.aiMode
+    });
+  };
   return (
     <div className="space-y-10 max-w-7xl mx-auto">
       {/* Quick Section Jump Bar */}
@@ -59,12 +77,23 @@ export const AdmissionsHubView: React.FC<AdmissionsHubViewProps> = ({
 
       {/* 1. Top: AI Counselor */}
       <section id="admissions-counselor" className="scroll-mt-20 space-y-3">
-        <AiCounselorView compact scope="ADMISSIONS" onNavigate={onNavigate} />
+        <AiCounselorView
+          compact
+          scope="ADMISSIONS"
+          onNavigate={onNavigate}
+          onCounselorResults={handleCounselorResults}
+          onSelectProgram={onSelectProgram}
+        />
       </section>
 
       {/* 2. Middle: Admission Recommendations */}
       <section id="admission-recommendations" className="scroll-mt-20 pt-2 border-t border-slate-200/80">
-        <AdmissionsView compactHeader initialSearch={initialSearch} />
+        <AdmissionsView
+          compactHeader
+          initialSearch={initialSearch}
+          externalSync={counselorSync}
+          onSelectProgram={onSelectProgram}
+        />
       </section>
 
       {/* 3. Bottom: Application Kanban Board */}

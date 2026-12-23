@@ -14,6 +14,7 @@ interface TrackerViewProps {
   initialFilter?: 'ALL' | 'SCHOLARSHIP' | 'ADMISSION';
   compact?: boolean;
   onOpenFullTracker?: () => void;
+  onSelectScholarshipCode?: (code: string) => void;
 }
 
 const COLUMNS: Array<{
@@ -65,7 +66,8 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
   onNavigate,
   initialFilter = 'ALL',
   compact = false,
-  onOpenFullTracker
+  onOpenFullTracker,
+  onSelectScholarshipCode
 }) => {
   const [items, setItems] = useState<ApplicationTrackerDTO[]>([]);
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'SCHOLARSHIP' | 'ADMISSION'>(initialFilter);
@@ -251,9 +253,19 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
                           {item.status}
                         </span>
                       </div>
-                      <p className="text-sm font-bold text-slate-900 break-all">
-                        {item.programId || item.opportunityId}
-                      </p>
+                      {item.itemType === 'SCHOLARSHIP' && item.opportunityId && onSelectScholarshipCode ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectScholarshipCode(item.opportunityId!)}
+                          className="text-left text-sm font-bold text-indigo-950 hover:text-violet-700 hover:underline break-all cursor-pointer"
+                        >
+                          {item.opportunityId}
+                        </button>
+                      ) : (
+                        <p className="text-sm font-bold text-slate-900 break-all">
+                          {item.programId || item.opportunityId}
+                        </p>
+                      )}
                       <div>
                         <label className="text-[11px] font-semibold text-slate-400 block mb-1">
                           Move Stage

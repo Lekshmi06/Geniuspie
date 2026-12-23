@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const OPPORTUNITY_STATUSES = [
   'ACTIVE',
   'CLOSED',
+  'EXPIRED',
   'UPCOMING',
   'VERIFICATION_REQUIRED'
 ] as const;
@@ -75,9 +76,57 @@ export const opportunityBenefitsSchema = z.object({
   amountText: z.string().optional(),
   currency: z.string().optional(),
   coversTuition: z.boolean().optional(),
-  stipendMonthly: z.number().min(0).optional()
+  stipendMonthly: z.number().min(0).optional(),
+  tuitionCovered: z.string().optional(),
+  stipend: z.string().optional(),
+  travelAllowance: z.string().optional(),
+  otherBenefits: z.array(z.string()).optional()
 });
 export type OpportunityBenefits = z.infer<typeof opportunityBenefitsSchema>;
+
+export const PROVIDER_TYPES = [
+  'GOVERNMENT',
+  'UNIVERSITY',
+  'FOUNDATION',
+  'CORPORATE',
+  'OTHER'
+] as const;
+export type ProviderType = (typeof PROVIDER_TYPES)[number];
+
+export const providerDetailsSchema = z.object({
+  name: z.string().trim().min(1),
+  type: z.enum(PROVIDER_TYPES).optional(),
+  description: z.string().trim().optional(),
+  website: z.string().trim().optional()
+});
+export type ProviderDetails = z.infer<typeof providerDetailsSchema>;
+
+export const examDetailsSchema = z.object({
+  examName: z.string().trim().optional(),
+  pattern: z.string().trim().optional(),
+  syllabusSummary: z.string().trim().optional(),
+  examDate: z.string().trim().optional()
+});
+export type ExamDetails = z.infer<typeof examDetailsSchema>;
+
+export const structuredEligibilitySchema = z.object({
+  nationality: z.string().trim().optional(),
+  ageLimit: z.string().trim().optional(),
+  minAcademicScore: z.string().trim().optional(),
+  incomeLimit: z.string().trim().optional(),
+  degreeLevels: z.array(z.string()).optional(),
+  fieldsOfStudy: z.array(z.string()).optional(),
+  languageRequirements: z.string().trim().optional()
+});
+export type StructuredEligibility = z.infer<typeof structuredEligibilitySchema>;
+
+export const opportunityTimelineSchema = z.object({
+  openDate: z.string().trim().optional(),
+  deadline: z.string().trim().optional(),
+  examDate: z.string().trim().optional(),
+  resultDate: z.string().trim().optional()
+});
+export type OpportunityTimeline = z.infer<typeof opportunityTimelineSchema>;
 
 export const createOpportunitySchema = z.object({
   schemaVersion: z.number().int().min(1).default(1),
@@ -99,7 +148,18 @@ export const createOpportunitySchema = z.object({
   examRequirements: z.array(examRequirementSchema).default([]),
   documentRequirements: z.array(documentRequirementSchema).default([]),
   applicationSteps: z.array(applicationStepSchema).default([]),
-  tags: z.array(z.string()).default([])
+  tags: z.array(z.string()).default([]),
+  providerDetails: providerDetailsSchema.optional(),
+  vacancies: z.union([z.string(), z.number()]).nullable().optional(),
+  examRequired: z.boolean().optional(),
+  examDetails: examDetailsSchema.optional(),
+  selectionProcess: z.array(z.string()).optional(),
+  eligibility: structuredEligibilitySchema.optional(),
+  requiredDocuments: z.array(z.string()).optional(),
+  timeline: opportunityTimelineSchema.optional(),
+  sourcePortalName: z.string().trim().optional(),
+  officialUrl: z.string().trim().optional(),
+  needsReview: z.boolean().optional()
 });
 
 export type CreateOpportunityInput = z.infer<typeof createOpportunitySchema>;
@@ -135,6 +195,10 @@ export const createUniversityProgramSchema = z.object({
   intakeMonths: z.array(z.string()).default([]),
   tuitionFee: tuitionFeeSchema,
   applicationUrl: z.string().trim().optional(),
+  officialUrl: z.string().trim().optional(),
+  sourcePortalName: z.string().trim().optional(),
+  deadline: z.string().trim().optional(),
+  needsReview: z.boolean().optional(),
   eligibilityCriteria: z.array(eligibilityCriterionSchema).default([]),
   examRequirements: z.array(examRequirementSchema).default([]),
   documentRequirements: z.array(documentRequirementSchema).default([])
@@ -146,7 +210,9 @@ export const universityProgramDTOSchema = createUniversityProgramSchema.extend({
   id: z.string(),
   lastVerifiedAt: z.string(),
   createdAt: z.string(),
-  updatedAt: z.string()
+  updatedAt: z.string(),
+  relevanceScore: z.number().optional(),
+  matchReason: z.string().optional()
 });
 export type UniversityProgramDTO = z.infer<typeof universityProgramDTOSchema>;
 

@@ -11,7 +11,12 @@ import {
   ExamRequirement,
   DocumentRequirement,
   ApplicationStep,
-  OpportunityBenefits
+  OpportunityBenefits,
+  ProviderDetails,
+  ExamDetails,
+  StructuredEligibility,
+  OpportunityTimeline,
+  PROVIDER_TYPES
 } from '@geniuspie/shared';
 
 export interface IOpportunityDocument extends Document {
@@ -36,6 +41,17 @@ export interface IOpportunityDocument extends Document {
   documentRequirements: DocumentRequirement[];
   applicationSteps: ApplicationStep[];
   tags: string[];
+  providerDetails?: ProviderDetails;
+  vacancies?: string | number | null;
+  examRequired?: boolean;
+  examDetails?: ExamDetails;
+  selectionProcess?: string[];
+  eligibility?: StructuredEligibility;
+  requiredDocuments?: string[];
+  timeline?: OpportunityTimeline;
+  sourcePortalName?: string;
+  officialUrl?: string;
+  needsReview?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -121,13 +137,51 @@ const opportunitySchema = new Schema<IOpportunityDocument>(
       amountText: { type: String, trim: true },
       currency: { type: String, trim: true },
       coversTuition: { type: Boolean },
-      stipendMonthly: { type: Number, min: 0 }
+      stipendMonthly: { type: Number, min: 0 },
+      tuitionCovered: { type: String, trim: true },
+      stipend: { type: String, trim: true },
+      travelAllowance: { type: String, trim: true },
+      otherBenefits: { type: [String], default: undefined }
     },
     eligibilityCriteria: { type: [eligibilityCriterionSubSchema], default: [] },
     examRequirements: { type: [examRequirementSubSchema], default: [] },
     documentRequirements: { type: [documentRequirementSubSchema], default: [] },
     applicationSteps: { type: [applicationStepSubSchema], default: [] },
-    tags: { type: [String], default: [], index: true }
+    tags: { type: [String], default: [], index: true },
+    providerDetails: {
+      name: { type: String, trim: true },
+      type: { type: String, enum: PROVIDER_TYPES },
+      description: { type: String, trim: true },
+      website: { type: String, trim: true }
+    },
+    vacancies: { type: Schema.Types.Mixed, default: null },
+    examRequired: { type: Boolean },
+    examDetails: {
+      examName: { type: String, trim: true },
+      pattern: { type: String, trim: true },
+      syllabusSummary: { type: String, trim: true },
+      examDate: { type: String, trim: true }
+    },
+    selectionProcess: { type: [String], default: undefined },
+    eligibility: {
+      nationality: { type: String, trim: true },
+      ageLimit: { type: String, trim: true },
+      minAcademicScore: { type: String, trim: true },
+      incomeLimit: { type: String, trim: true },
+      degreeLevels: { type: [String], default: undefined },
+      fieldsOfStudy: { type: [String], default: undefined },
+      languageRequirements: { type: String, trim: true }
+    },
+    requiredDocuments: { type: [String], default: undefined },
+    timeline: {
+      openDate: { type: String, trim: true },
+      deadline: { type: String, trim: true },
+      examDate: { type: String, trim: true },
+      resultDate: { type: String, trim: true }
+    },
+    sourcePortalName: { type: String, trim: true },
+    officialUrl: { type: String, trim: true },
+    needsReview: { type: Boolean, default: false }
   },
   {
     timestamps: true,

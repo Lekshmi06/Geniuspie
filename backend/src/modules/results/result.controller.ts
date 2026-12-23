@@ -3,12 +3,14 @@ import {
   saveAttemptAnswers,
   submitAndGenerateResult,
   getAssessmentResultByAttemptId,
+  getLatestAssessmentResultForUser,
   AttemptNotFoundError,
   AttemptAlreadySubmittedError,
   ResultNotFoundError
 } from './result.service';
 import { sendApiResponse } from '../questions/response.helper';
 import { QuestionValidationError, DraftAccessForbiddenError } from '../questions/question.service';
+import { resolveCandidateUserId } from '../knowledge-graph/profile-tracker.controller';
 
 function handleResultControllerError(res: Response, error: unknown): void {
   if (error instanceof QuestionValidationError) {
@@ -101,10 +103,32 @@ export async function submitAttemptHandler(
       });
       return;
     }
+    const candidateId = resolveCandidateUserId(req);
     const result = await submitAndGenerateResult({
       attemptId,
+      candidateId,
       ...req.body
     });
+    sendApiResponse(res, 200, result);
+  } catch (error) {
+    handleResultControllerError(res, error);
+  }
+}
+
+export async function getLatestAssessmentResultHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const userId = resolveCandidateUserId(req);
+    const result = await getLatestAssessmentResultForUser(userId);
+    if (!result) {
+      sendApiResponse(res, 404, null, {
+        code: 'RESULT_NOT_FOUND',
+        message: 'No completed assessment result found for this user.'
+      });
+      return;
+    }
     sendApiResponse(res, 200, result);
   } catch (error) {
     handleResultControllerError(res, error);

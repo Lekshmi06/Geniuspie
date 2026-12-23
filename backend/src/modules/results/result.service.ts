@@ -167,6 +167,7 @@ export async function saveAttemptAnswers(
 export interface SubmitEvaluationOptions {
   attemptId?: string;
   sessionId?: string;
+  candidateId?: string;
   ageGroup?: AssessmentAgeGroup;
   answers?: Array<{ questionId: string; selectedOptionId?: string | null; timeSpentMs?: number }> | Record<string, string | null | undefined>;
   questionIds?: string[];
@@ -382,14 +383,19 @@ export async function submitAndGenerateResult(
   }
 
   const totalQuestions = attemptedCount + unansweredCount;
-  const overallPercentage =
-    totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
+  const rawOverall = totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
+  const overallPercentage = Number.isFinite(rawOverall)
+    ? Math.max(0, Math.min(100, rawOverall))
+    : 0;
   const overallTier = getProficiencyTier(overallPercentage);
 
   const dimensionBreakdown: DimensionResultDetail[] = Array.from(
     dimensionMap.values()
   ).map((stats) => {
-    const percentage = stats.total > 0 ? Math.round((stats.correct / stats.total) * 100) : 0;
+    const rawDimPct = stats.total > 0 ? Math.round((stats.correct / stats.total) * 100) : 0;
+    const percentage = Number.isFinite(rawDimPct)
+      ? Math.max(0, Math.min(100, rawDimPct))
+      : 0;
     const tier = getProficiencyTier(percentage);
     return {
       dimension: stats.dimension,
@@ -471,7 +477,10 @@ export async function submitAndGenerateResult(
   ).exec();
 
   // Auto-link this completed attemptId to the candidate's StudentProfile
-  const targetUserId = attempt?.candidateId || 'demo-student';
+  const targetUserId =
+    options.candidateId && options.candidateId !== 'demo-student'
+      ? options.candidateId
+      : attempt?.candidateId || options.candidateId || 'demo-student';
   await StudentProfile.findOneAndUpdate(
     { userId: targetUserId },
     { $set: { attemptId: finalAttemptId } },
@@ -528,4 +537,30 @@ export async function getAssessmentResultByAttemptId(
     isIllustrative: false,
     generatedAt: doc.generatedAt.toISOString()
   };
+}
+
+/**
+ * Retrieves the latest persisted AssessmentResult for the authenticated user.
+ */
+export async function getLatestAssessmentResultForUser(
+  userId: string
+): Promise<AssessmentResultDTO | null> {
+  const profile = await StudentProfile.findOne({ userId }).lean();
+  if (profile?.attemptId) {
+    const fromProfile = await getAssessmentResultByAttemptId(profile.attemptId);
+    if (fromProfile) return fromProfile;
+  }
+
+  const latestAttempt = await TestAttempt.findOne({
+    candidateId: userId,
+    status: 'submitted'
+  })
+    .sort({ submittedAt: -1 })
+    .lean();
+
+  if (!latestAttempt) {
+    return null;
+  }
+
+  return getAssessmentResultByAttemptId(latestAttempt.attemptId);
 }

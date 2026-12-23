@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import type {
+  OpportunityDTO,
   OpportunityMatchResult,
+  RecommendedFilters,
   UniversityProgramDTO,
   UpsertStudentProfileInput
 } from '@geniuspie/shared';
@@ -12,8 +14,14 @@ import {
   ExternalLink,
   BookmarkPlus,
   Sparkles,
-  Landmark
+  Landmark,
+  Mic,
+  Square,
+  Paperclip,
+  Eye,
+  Trash2
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import {
   sendScholarshipChat,
   getMyProfile,
@@ -31,11 +39,26 @@ interface ChatMessageItem {
   matchedPrograms?: UniversityProgramDTO[];
 }
 
+export interface CounselorResultsSyncPayload {
+  query: string;
+  matches: OpportunityMatchResult[];
+  closeMatches: OpportunityMatchResult[];
+  matchedPrograms: UniversityProgramDTO[];
+  recommendedFilters?: RecommendedFilters;
+  extractedProfile?: Partial<UpsertStudentProfileInput>;
+  aiMode?: 'gemini' | 'rule-fallback';
+}
+
 interface AiCounselorViewProps {
   latestAttemptId?: string;
   onNavigate?: (view: NavItemKey) => void;
   compact?: boolean;
   scope?: 'SCHOLARSHIPS' | 'ADMISSIONS';
+  initialPrompt?: string;
+  onClearInitialPrompt?: () => void;
+  onCounselorResults?: (payload: CounselorResultsSyncPayload) => void;
+  onSelectScholarship?: (opportunity: OpportunityDTO) => void;
+  onSelectProgram?: (program: UniversityProgramDTO) => void;
 }
 
 const SCHOLARSHIP_STARTER_PROMPTS = [
@@ -54,25 +77,69 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
   latestAttemptId,
   onNavigate,
   compact = false,
-  scope = 'SCHOLARSHIPS'
+  scope = 'SCHOLARSHIPS',
+  initialPrompt,
+  onClearInitialPrompt,
+  onCounselorResults,
+  onSelectScholarship,
+  onSelectProgram
 }) => {
   const starterPrompts =
     scope === 'ADMISSIONS' ? ADMISSIONS_STARTER_PROMPTS : SCHOLARSHIP_STARTER_PROMPTS;
 
-  const [messages, setMessages] = useState<ChatMessageItem[]>([
-    {
-      id: 'welcome-msg',
-      role: 'assistant',
-      content:
-        scope === 'ADMISSIONS'
-          ? 'Hi! I am your GeniusPie Admissions AI Counselor. Ask about colleges, universities, B.Tech NRI quotas in Kerala, or degree programs abroad (Germany, Japan, USA, Canada) and I will find live verified programs.'
-          : 'Hi! I am your GeniusPie AI Scholarship Counselor. Share your academic marks, state, family income, or target country, and I will match you against live and verified scholarships.'
+  const { user } = useAuth();
+  const storageKey = `geniuspie_counselor_chat_${user?.id || 'guest'}_${scope}`;
+  const welcomeMessage: ChatMessageItem = {
+    id: 'welcome-msg',
+    role: 'assistant',
+    content:
+      scope === 'ADMISSIONS'
+        ? 'Hi! I am your GeniusPie Admissions AI Counselor. Ask about colleges, universities, B.Tech NRI quotas in Kerala, or degree programs abroad (Germany, Japan, USA, Canada) and I will find live verified programs.'
+        : 'Hi! I am your GeniusPie AI Scholarship Counselor. Share your academic marks, state, family income, or target country, and I will match you against live and verified scholarships.'
+  };
+
+  const [messages, setMessages] = useState<ChatMessageItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { messages?: ChatMessageItem[] };
+        if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
+          return parsed.messages;
+        }
+      }
+    } catch {
+      // Ignore malformed storage
     }
-  ]);
+    return [welcomeMessage];
+  });
   const [input, setInput] = useState<string>('');
   const [sending, setSending] = useState<boolean>(false);
-  const [extractedChips, setExtractedChips] = useState<Partial<UpsertStudentProfileInput>>({});
-  const [aiMode, setAiMode] = useState<'gemini' | 'rule-fallback' | null>(null);
+  const [extractedChips, setExtractedChips] = useState<Partial<UpsertStudentProfileInput>>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          extractedChips?: Partial<UpsertStudentProfileInput>;
+        };
+        if (parsed.extractedChips) return parsed.extractedChips;
+      }
+    } catch {
+      // Ignore
+    }
+    return {};
+  });
+  const [aiMode, setAiMode] = useState<'gemini' | 'rule-fallback' | null>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { aiMode?: 'gemini' | 'rule-fallback' | null };
+        return parsed.aiMode ?? null;
+      }
+    } catch {
+      // Ignore
+    }
+    return null;
+  });
   const [aiFallbackReason, setAiFallbackReason] = useState<string | null>(null);
   const [geniusSummary, setGeniusSummary] = useState<{
     overallPercentage: number;
@@ -81,11 +148,46 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
   } | null>(null);
   const [savedCodes, setSavedCodes] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
+  const [recording, setRecording] = useState<boolean>(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const audioFileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({ messages, extractedChips, aiMode })
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }, [storageKey, messages, extractedChips, aiMode]);
+
+  const handleClearChat = () => {
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      // Ignore
+    }
+    setMessages([welcomeMessage]);
+    setExtractedChips({});
+    setAiMode(null);
+    setAiFallbackReason(null);
+    setError(null);
+  };
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
+
+  useEffect(() => {
+    if (initialPrompt && initialPrompt.trim()) {
+      setInput(initialPrompt);
+      onClearInitialPrompt?.();
+    }
+  }, [initialPrompt, onClearInitialPrompt]);
 
   useEffect(() => {
     getMyProfile(latestAttemptId)
@@ -128,6 +230,7 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
       const history = messages.map((m) => ({ role: m.role, content: m.content }));
       const response = await sendScholarshipChat({
         message: trimmed,
+        scope,
         conversationHistory: history,
         attemptId: latestAttemptId
       });
@@ -144,21 +247,223 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
         setGeniusSummary(response.assessmentSummary);
       }
 
+      const scopedMatches = scope === 'SCHOLARSHIPS' ? response.matches : [];
+      const scopedCloseMatches = scope === 'SCHOLARSHIPS' ? response.closeMatches : [];
+      const scopedPrograms = scope === 'ADMISSIONS' ? response.matchedPrograms ?? [] : [];
+
       setMessages((prev) => [
         ...prev,
         {
           id: `assistant-${Date.now()}`,
           role: 'assistant',
           content: response.assistantMessage,
-          matches: response.matches,
-          closeMatches: response.closeMatches,
-          matchedPrograms: response.matchedPrograms
+          matches: scopedMatches,
+          closeMatches: scopedCloseMatches,
+          matchedPrograms: scopedPrograms
         }
       ]);
+
+      onCounselorResults?.({
+        query: trimmed,
+        matches: scopedMatches,
+        closeMatches: scopedCloseMatches,
+        matchedPrograms: scopedPrograms,
+        recommendedFilters: response.recommendedFilters,
+        extractedProfile: response.extractedProfile,
+        aiMode: response.aiMode
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to reach AI Counselor.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleSendAudio = async (
+    audioBase64: string,
+    audioMimeType: string,
+    placeholderLabel: string
+  ) => {
+    if (sending) return;
+
+    const userMsgId = `user-${Date.now()}`;
+    const userMsg: ChatMessageItem = {
+      id: userMsgId,
+      role: 'user',
+      content: placeholderLabel
+    };
+
+    setMessages((prev) => [...prev, userMsg]);
+    setSending(true);
+    setError(null);
+
+    try {
+      const history = messages.map((m) => ({ role: m.role, content: m.content }));
+      const response = await sendScholarshipChat({
+        message: '',
+        audioBase64,
+        audioMimeType,
+        scope,
+        conversationHistory: history,
+        attemptId: latestAttemptId
+      });
+
+      if (response.transcribedText) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === userMsgId ? { ...m, content: `🎙️ "${response.transcribedText}"` } : m
+          )
+        );
+      }
+
+      setExtractedChips((prev) => ({
+        ...prev,
+        ...response.extractedProfile
+      }));
+      if (response.aiMode) {
+        setAiMode(response.aiMode);
+      }
+      setAiFallbackReason(response.aiFallbackReason ?? null);
+      if (response.assessmentSummary) {
+        setGeniusSummary(response.assessmentSummary);
+      }
+
+      const scopedMatches = scope === 'SCHOLARSHIPS' ? response.matches : [];
+      const scopedCloseMatches = scope === 'SCHOLARSHIPS' ? response.closeMatches : [];
+      const scopedPrograms = scope === 'ADMISSIONS' ? response.matchedPrograms ?? [] : [];
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `assistant-${Date.now()}`,
+          role: 'assistant',
+          content: response.assistantMessage,
+          matches: scopedMatches,
+          closeMatches: scopedCloseMatches,
+          matchedPrograms: scopedPrograms
+        }
+      ]);
+
+      onCounselorResults?.({
+        query: response.transcribedText || placeholderLabel,
+        matches: scopedMatches,
+        closeMatches: scopedCloseMatches,
+        matchedPrograms: scopedPrograms,
+        recommendedFilters: response.recommendedFilters,
+        extractedProfile: response.extractedProfile,
+        aiMode: response.aiMode
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to process audio message.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const blobToBase64 = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const commaIdx = result.indexOf(',');
+        resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      };
+      reader.onerror = () => reject(new Error('Failed to read audio data.'));
+      reader.readAsDataURL(blob);
+    });
+
+  const handleToggleRecording = async () => {
+    if (sending) return;
+
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setError('Audio recording is not supported in this browser. Try uploading an audio file instead.');
+      return;
+    }
+
+    try {
+      setError(null);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+        ? 'audio/mp4'
+        : '';
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        const recordedBlob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm'
+        });
+        if (recordedBlob.size === 0) return;
+        if (recordedBlob.size > 8 * 1024 * 1024) {
+          setError('Recorded audio is too large (max 8 MB). Please record a shorter clip.');
+          return;
+        }
+        try {
+          const base64 = await blobToBase64(recordedBlob);
+          await handleSendAudio(
+            base64,
+            recorder.mimeType || 'audio/webm',
+            '🎙️ Voice message (transcribing...)'
+          );
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to encode voice recording.');
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `Microphone access error: ${err.message}`
+          : 'Could not access microphone.'
+      );
+    }
+  };
+
+  const handleAudioFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || sending) return;
+
+    if (file.size > 8 * 1024 * 1024) {
+      setError('Audio file is too large (max 8 MB).');
+      return;
+    }
+
+    try {
+      setError(null);
+      const base64 = await blobToBase64(file);
+      await handleSendAudio(
+        base64,
+        file.type || 'audio/mpeg',
+        `🎵 Audio clip: ${file.name}`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to read uploaded audio file.');
     }
   };
 
@@ -187,7 +492,10 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
   const renderProgramCard = (prog: UniversityProgramDTO) => (
     <div
       key={prog.programCode}
-      className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
+      onClick={() => onSelectProgram?.(prog)}
+      className={`p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 transition-colors ${
+        onSelectProgram ? 'hover:border-indigo-300 hover:bg-indigo-50/30 cursor-pointer' : ''
+      }`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -239,17 +547,38 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
       </div>
 
       <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-        <button
-          onClick={() => onNavigate?.('admissions')}
-          className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
-        >
-          View in Admissions
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onSelectProgram ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectProgram(prog);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>View Full Details</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate?.('admissions');
+              }}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+            >
+              View in Admissions
+            </button>
+          )}
+        </div>
         {prog.applicationUrl && (
           <a
             href={prog.applicationUrl}
             target="_blank"
             rel="noreferrer"
+            onClick={(e) => e.stopPropagation()}
             className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1"
           >
             <span>Official Portal</span>
@@ -263,7 +592,10 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
   const renderMatchCard = (match: OpportunityMatchResult) => (
     <div
       key={match.opportunity.code}
-      className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
+      onClick={() => onSelectScholarship?.(match.opportunity)}
+      className={`p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 transition-colors ${
+        onSelectScholarship ? 'hover:border-indigo-300 hover:bg-indigo-50/30 cursor-pointer' : ''
+      }`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -320,31 +652,55 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
       </div>
 
       <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-        {match.nextAction.type === 'UPLOAD_DOCUMENT' && match.missingDocuments[0] ? (
-          <button
-            onClick={() => handleQuickUploadDoc(match.missingDocuments[0]!)}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
-          >
-            {match.nextAction.label}
-          </button>
-        ) : match.nextAction.type === 'APPLY_EXTERNAL' && match.nextAction.url ? (
-          <a
-            href={match.nextAction.url}
-            target="_blank"
-            rel="noreferrer"
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1"
-          >
-            <span>{match.nextAction.label}</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
-        ) : (
-          <button
-            onClick={() => onNavigate?.('profile')}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
-          >
-            {match.nextAction.label}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {onSelectScholarship && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectScholarship(match.opportunity);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>View Full Details</span>
+            </button>
+          )}
+          {match.nextAction.type === 'UPLOAD_DOCUMENT' && match.missingDocuments[0] ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleQuickUploadDoc(match.missingDocuments[0]!);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold cursor-pointer"
+            >
+              {match.nextAction.label}
+            </button>
+          ) : match.nextAction.type === 'APPLY_EXTERNAL' && match.nextAction.url ? (
+            <a
+              href={match.nextAction.url}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold inline-flex items-center gap-1"
+            >
+              <span>{match.nextAction.label}</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate?.('profile');
+              }}
+              className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold cursor-pointer"
+            >
+              {match.nextAction.label}
+            </button>
+          )}
+        </div>
 
         <div className="flex items-center gap-2">
           {match.opportunity.applicationUrl && (
@@ -352,6 +708,7 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
               href={match.opportunity.applicationUrl}
               target="_blank"
               rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
               className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-indigo-700 text-xs font-semibold inline-flex items-center gap-1"
             >
               <span>Official Portal</span>
@@ -359,7 +716,11 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
             </a>
           )}
           <button
-            onClick={() => handleSaveTracker(match)}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleSaveTracker(match);
+            }}
             className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
           >
             <BookmarkPlus className="w-3.5 h-3.5" />
@@ -433,6 +794,15 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
                 {extractedChips.state}
               </span>
             )}
+            <button
+              type="button"
+              onClick={handleClearChat}
+              className="px-2.5 py-1 rounded-full bg-white border border-slate-200 hover:border-violet-300 hover:text-violet-700 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              title="Clear conversation history"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Clear Chat</span>
+            </button>
           </div>
         </div>
 
@@ -461,7 +831,7 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
               >
                 <p>{msg.content}</p>
 
-                {msg.matchedPrograms && msg.matchedPrograms.length > 0 && (
+                {scope === 'ADMISSIONS' && msg.matchedPrograms && msg.matchedPrograms.length > 0 && (
                   <div className="space-y-2.5 pt-2">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
                       Matching Universities &amp; Colleges ({msg.matchedPrograms.length})
@@ -470,7 +840,7 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
                   </div>
                 )}
 
-                {msg.matches && msg.matches.length > 0 && (
+                {scope === 'SCHOLARSHIPS' && msg.matches && msg.matches.length > 0 && (
                   <div className="space-y-2.5 pt-2">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-green-600">
                       100% Eligible Matches ({msg.matches.length})
@@ -479,7 +849,7 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
                   </div>
                 )}
 
-                {msg.closeMatches && msg.closeMatches.length > 0 && (
+                {scope === 'SCHOLARSHIPS' && msg.closeMatches && msg.closeMatches.length > 0 && (
                   <div className="space-y-2.5 pt-2">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-amber-600">
                       All Possible Scholarships — Pending Details / Documents ({msg.closeMatches.length})
@@ -528,15 +898,51 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
             className="flex items-center gap-2"
           >
             <input
+              ref={audioFileInputRef}
+              type="file"
+              accept="audio/*"
+              onChange={handleAudioFileUpload}
+              className="hidden"
+              aria-label="Upload audio question"
+            />
+            <button
+              type="button"
+              onClick={() => audioFileInputRef.current?.click()}
+              disabled={sending || recording}
+              title="Upload an audio file (.mp3, .wav, .m4a, .webm)"
+              aria-label="Upload audio file"
+              className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Paperclip className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleRecording}
+              disabled={sending}
+              title={recording ? 'Stop recording & send' : 'Record voice question'}
+              aria-label={recording ? 'Stop recording' : 'Record voice question'}
+              className={`p-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50 ${
+                recording
+                  ? 'bg-red-600 hover:bg-red-700 text-white animate-pulse'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+              }`}
+            >
+              {recording ? <Square className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+            <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask about scholarships, income limits, or study abroad..."
+              placeholder={
+                recording
+                  ? 'Recording voice question... click stop to send'
+                  : 'Ask about scholarships, income limits, or record/upload audio...'
+              }
               className="flex-1 bg-slate-100 rounded-xl px-4 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
             />
             <button
               type="submit"
-              disabled={sending}
+              disabled={sending || recording}
               className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
             >
               <Send className="w-4 h-4" />

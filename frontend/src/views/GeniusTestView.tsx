@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { getStoredAuthToken } from '../api/unified-os.api';
+import {
+  startCandidateSession,
+  submitAttemptApi,
+  fetchLatestAssessmentResult
+} from '../api/unified-os.api';
 import {
   Sparkles,
   Brain,
@@ -24,8 +28,13 @@ import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { UserProfile } from '../types/journey';
 import { NavItemKey } from '../types/navigation';
-import type { CandidateQuestionDTO, TestReviewSummary } from '@geniuspie/shared';
+import type {
+  AssessmentResultDTO,
+  CandidateQuestionDTO,
+  TestReviewSummary
+} from '@geniuspie/shared';
 import { GeniusTestResultsView } from './GeniusTestResultsView';
+import { PreTestWizard } from '../components/assessment/PreTestWizard';
 
 interface GeniusTestViewProps {
   apiUrl?: string;
@@ -35,17 +44,19 @@ interface GeniusTestViewProps {
 }
 
 export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
-  apiUrl,
   userProfile,
   onCompleteDemo,
   onNavigateView
 }) => {
-  const effectiveApiUrl = apiUrl || import.meta.env.VITE_API_URL || 'http://localhost:5000/api/v1';
-
   // Overall test journey stage
-  const [testStage, setTestStage] = useState<'intro' | 'assessment' | 'completed'>(
+  const [testStage, setTestStage] = useState<'intro' | 'pretest' | 'assessment' | 'completed'>(
     userProfile?.assessmentStatus === 'demo_completed' ? 'completed' : 'intro'
   );
+
+  // Active blueprint age group & persisted attempt/result
+  const [selectedAgeGroup, setSelectedAgeGroup] = useState<'7-12' | '13-plus'>('13-plus');
+  const [attemptId, setAttemptId] = useState<string | null>(null);
+  const [persistedResult, setPersistedResult] = useState<AssessmentResultDTO | null>(null);
 
   // Questions from MongoDB
   const [questions, setQuestions] = useState<CandidateQuestionDTO[]>([]);
@@ -62,38 +73,46 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   // QA Review Mode & Results
-  const [isQaReviewMode, setIsQaReviewMode] = useState<boolean>(true);
+  const [isQaReviewMode, setIsQaReviewMode] = useState<boolean>(import.meta.env.DEV);
   const [reviewSummary, setReviewSummary] = useState<TestReviewSummary | null>(null);
 
-  // Fetch questions from MongoDB candidate session API
-  const loadDraftQuestions = useCallback(async (): Promise<CandidateQuestionDTO[] | null> => {
-    setLoadingQuestions(true);
-    setLoadError(null);
-    try {
-      const token = getStoredAuthToken();
-      const endpoint = `${effectiveApiUrl}/questions/candidate-session?previewDrafts=true&codePrefix=AI-GEN-20261104-&limit=30`;
-      const res = await fetch(endpoint, {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined
-      });
-      if (!res.ok) {
-        const errorBody = await res.json().catch(() => null);
-        throw new Error(errorBody?.message || `Server returned HTTP ${res.status}`);
-      }
-      const json = await res.json();
-      const questionList = Array.isArray(json.data) ? json.data : json.data?.questions;
-      if (!json.success || !Array.isArray(questionList) || questionList.length === 0) {
-        throw new Error('No AI-generated draft questions found in MongoDB with prefix AI-GEN-20261104-.');
-      }
-      setQuestions(questionList);
-      return questionList;
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to connect to question bank API';
-      setLoadError(message);
-      return null;
-    } finally {
-      setLoadingQuestions(false);
+  // Fetch latest persisted result if returning to completed view
+  useEffect(() => {
+    if (testStage === 'completed' && !persistedResult) {
+      fetchLatestAssessmentResult()
+        .then((res) => setPersistedResult(res))
+        .catch(() => {});
     }
-  }, [effectiveApiUrl]);
+  }, [testStage, persistedResult]);
+
+  // Fetch questions from MongoDB candidate session API (creates TestAttempt under JWT userId)
+  const loadDraftQuestions = useCallback(
+    async (ageGroupOverride?: '7-12' | '13-plus'): Promise<CandidateQuestionDTO[] | null> => {
+      const targetGroup = ageGroupOverride ?? selectedAgeGroup;
+      setLoadingQuestions(true);
+      setLoadError(null);
+      try {
+        const data = await startCandidateSession({
+          ageGroup: targetGroup,
+          previewDrafts: import.meta.env.DEV ? true : undefined,
+          limit: targetGroup === '7-12' ? 40 : 100
+        });
+        if (!Array.isArray(data.questions) || data.questions.length === 0) {
+          throw new Error('No eligible questions found in MongoDB for this assessment.');
+        }
+        setAttemptId(data.attemptId);
+        setQuestions(data.questions);
+        return data.questions;
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Failed to connect to question bank API';
+        setLoadError(message);
+        return null;
+      } finally {
+        setLoadingQuestions(false);
+      }
+    },
+    [selectedAgeGroup]
+  );
 
   // Pre-load questions when component mounts or user enters intro
   useEffect(() => {
@@ -124,17 +143,20 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
     }));
   };
 
-  // Start test from intro screen
-  const handleStartTest = async () => {
-    if (questions.length === 0) {
-      const loaded = await loadDraftQuestions();
-      if (loaded && loaded.length > 0) {
-        setCurrentQuestionIndex(0);
-        setTestStage('assessment');
-      }
-    } else {
+  // Start pre-test 5-step registration wizard from intro screen
+  const handleStartTest = () => {
+    setTestStage('pretest');
+  };
+
+  // Launch live questions after completing 5-step pre-test intake
+  const handleLaunchFromWizard = async (ageGroup: '7-12' | '13-plus') => {
+    setSelectedAgeGroup(ageGroup);
+    const loaded = await loadDraftQuestions(ageGroup);
+    if (loaded && loaded.length > 0) {
       setCurrentQuestionIndex(0);
       setTestStage('assessment');
+    } else {
+      setTestStage('intro');
     }
   };
 
@@ -160,32 +182,50 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
     }
   };
 
-  // Submit test session for server-side evaluation & navigate to Results Screen
+  // Submit test session to /attempts/:attemptId/submit to persist AssessmentResult & link StudentProfile
   const handleSubmitSession = async () => {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const payload = {
+      let activeAttemptId = attemptId;
+      if (!activeAttemptId) {
+        const session = await startCandidateSession({
+          ageGroup: selectedAgeGroup,
+          previewDrafts: import.meta.env.DEV ? true : undefined
+        });
+        activeAttemptId = session.attemptId;
+        setAttemptId(activeAttemptId);
+      }
+
+      const result = await submitAttemptApi(activeAttemptId, {
         answers,
         questionIds: questions.map((q) => q.id),
+        ageGroup: selectedAgeGroup,
         isQaReviewMode
-      };
+      });
 
-      const token = getStoredAuthToken();
-      const res = await fetch(`${effectiveApiUrl}/questions/submit-session`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {})
-        },
-        body: JSON.stringify(payload)
-      }).catch(() => null);
-
-      if (res && res.ok) {
-        const json = await res.json().catch(() => null);
-        if (json?.success && json?.data) {
-          setReviewSummary(json.data);
-        }
+      setPersistedResult(result);
+      if (result.items) {
+        setReviewSummary({
+          totalQuestions: result.totalQuestions,
+          attemptedCount: result.attemptedCount,
+          correctCount: result.correctCount,
+          incorrectCount: result.incorrectCount,
+          unansweredCount: result.unansweredCount,
+          overallPercentage: result.overallPercentage,
+          isIllustrative: false,
+          dimensionBreakdown: result.dimensionBreakdown.map((d) => ({
+            dimension: d.dimension,
+            total: d.total,
+            attempted: d.attempted,
+            correct: d.correct,
+            incorrect: d.incorrect,
+            unanswered: d.unanswered,
+            percentage: d.percentage
+          })),
+          isQaReviewMode: true,
+          items: result.items
+        });
       }
 
       setShowSubmitModal(false);
@@ -194,13 +234,10 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
       if (onCompleteDemo) {
         onCompleteDemo(answers);
       }
-    } catch {
-      // Gracefully advance to Results Screen even if backend is offline
-      setShowSubmitModal(false);
-      setTestStage('completed');
-      if (onCompleteDemo) {
-        onCompleteDemo(answers);
-      }
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Failed to submit and persist assessment result.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -209,6 +246,8 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   // Restart assessment - returns to introduction so candidate can re-read instructions or start afresh
   const handleRestartTest = () => {
     setAnswers({});
+    setAttemptId(null);
+    setPersistedResult(null);
     setCurrentQuestionIndex(0);
     setReviewSummary(null);
     setTestStage('intro');
@@ -221,27 +260,26 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
     return (
       <div className="space-y-6 max-w-5xl mx-auto">
         {/* Header Hero Banner */}
-        <div className="relative overflow-hidden rounded-3xl border border-purple-500/20 bg-gradient-to-r from-slate-900/90 via-purple-950/30 to-slate-900/90 p-6 sm:p-8 shadow-xl">
+        <div className="relative overflow-hidden rounded-3xl border border-violet-200 bg-gradient-to-br from-violet-50/80 via-white to-white p-6 sm:p-8 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
             <div className="space-y-2 max-w-2xl">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="primary" size="sm">
+                <span className="px-3 py-1 rounded-full bg-violet-100 text-violet-800 text-xs font-bold">
                   Assessment Center
-                </Badge>
-                <Badge variant="warning" size="sm">
-                  Development QA Preview Mode
-                </Badge>
-                <span className="text-xs text-purple-300 font-mono">
-                  [30 Live Gemini Items]
+                </span>
+                <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                  Live MongoDB Question Bank
+                </span>
+                <span className="text-xs text-violet-700 font-mono font-semibold">
+                  [{questions.length || 30} Blueprint Items]
                 </span>
               </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                Genius Aptitude & Cognitive Diagnostic
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-indigo-950 tracking-tight">
+                Genius Aptitude &amp; Cognitive Diagnostic
               </h2>
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                Welcome, <span className="text-purple-300 font-semibold">{userProfile?.fullName || 'Learner'}</span>.
-                This test session is connected directly to MongoDB to deliver the 30 logical reasoning assessment
-                items generated by the Gemini 3.8 Flash model.
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                Welcome, <span className="text-violet-700 font-bold">{userProfile?.fullName || 'Candidate'}</span>.
+                Begin your 5-step assessment registration and complete your cognitive evaluation powered by deterministic server-side scoring.
               </p>
             </div>
             <div className="shrink-0 flex flex-col gap-3">
@@ -251,11 +289,112 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
                 leftIcon={loadingQuestions ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 onClick={handleStartTest}
                 disabled={loadingQuestions}
-                className="shadow-lg shadow-purple-900/40"
+                className="!bg-violet-700 hover:!bg-violet-800 !text-white shadow-md shadow-violet-200"
               >
-                {loadingQuestions ? 'Connecting Bank...' : 'Start Assessment (30 Items)'}
+                {loadingQuestions
+                  ? 'Connecting Bank...'
+                  : `Start Assessment (${questions.length || 30} Items)`}
               </Button>
             </div>
+          </div>
+        </div>
+
+        {/* Available & Upcoming Assessment Programs */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
+                Select Assessment Blueprint
+              </span>
+              <h3 className="text-lg font-extrabold text-slate-900 mt-0.5">
+                Available GeniusPie Assessments
+              </h3>
+            </div>
+            <span className="text-xs text-slate-500">
+              Only fully verified blueprints are active for live scoring.
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+            {/* Active: Standard 13+ */}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedAgeGroup('13-plus');
+                loadDraftQuestions('13-plus');
+              }}
+              className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
+                selectedAgeGroup === '13-plus'
+                  ? 'border-indigo-600 bg-indigo-50/70 ring-2 ring-indigo-100'
+                  : 'border-slate-200 bg-white hover:border-indigo-300'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                  Active
+                </span>
+                <span className="text-[11px] font-semibold text-indigo-600">13+ Standard</span>
+              </div>
+              <p className="font-bold text-slate-900 text-sm">Genius Test (13+ Standard)</p>
+              <p className="text-slate-500 mt-1">
+                Logical deduction, visual-spatial, quantitative &amp; working memory.
+              </p>
+            </button>
+
+            {/* Active: Junior 7-12 */}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedAgeGroup('7-12');
+                loadDraftQuestions('7-12');
+              }}
+              className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
+                selectedAgeGroup === '7-12'
+                  ? 'border-indigo-600 bg-indigo-50/70 ring-2 ring-indigo-100'
+                  : 'border-slate-200 bg-white hover:border-indigo-300'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                  Active
+                </span>
+                <span className="text-[11px] font-semibold text-indigo-600">Ages 7–12</span>
+              </div>
+              <p className="font-bold text-slate-900 text-sm">Genius Test (Junior 7–12)</p>
+              <p className="text-slate-500 mt-1">
+                Age-calibrated spatial, sequence, memory &amp; verbal reasoning.
+              </p>
+            </button>
+
+            {/* Coming Soon: Early Kit / STEM / Cognitive */}
+            {[
+              {
+                title: 'Genius Early Kit (Ages 3–6)',
+                desc: 'Play-based motor & audio-visual readiness screening.'
+              },
+              {
+                title: 'STEM Diagnostic',
+                desc: 'Subject-level physics, math & scientific inquiry benchmark.'
+              },
+              {
+                title: 'Cognitive Deep-Dive Kit',
+                desc: 'Extended N-back & executive-function battery.'
+              }
+            ].map((upcoming) => (
+              <div
+                key={upcoming.title}
+                aria-disabled="true"
+                className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 opacity-65 cursor-not-allowed"
+              >
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold">
+                    Coming Soon
+                  </span>
+                </div>
+                <p className="font-bold text-slate-700 text-sm">{upcoming.title}</p>
+                <p className="text-slate-500 mt-1">{upcoming.desc}</p>
+              </div>
+            ))}
           </div>
         </div>
 
@@ -294,17 +433,17 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
 
         {/* Error notice if loading failed */}
         {loadError && (
-          <div className="p-4 rounded-2xl bg-rose-950/30 border border-rose-500/30 flex items-start space-x-3 text-xs text-rose-200">
-            <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-start space-x-3 text-xs text-rose-800">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
             <div className="space-y-2 flex-1">
-              <span className="font-semibold text-rose-300 block">
+              <span className="font-bold text-rose-900 block">
                 Question Bank Connection Error
               </span>
-              <p className="text-rose-200/90">{loadError}</p>
+              <p className="text-rose-700">{loadError}</p>
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={loadDraftQuestions}
+                onClick={() => loadDraftQuestions()}
                 leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
               >
                 Retry Fetching Questions
@@ -313,52 +452,51 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
           </div>
         )}
 
-        {/* Development & Scientific Integrity Notice Banner */}
-        <div className="p-4 rounded-2xl bg-amber-950/20 border border-amber-500/30 flex items-start space-x-3 text-xs text-amber-200">
-          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+        {/* Academic Integrity & Non-Clinical Notice Banner */}
+        <div className="p-4 rounded-2xl bg-violet-50/70 border border-violet-200 flex items-start space-x-3 text-xs text-slate-700">
+          <AlertCircle className="w-4 h-4 text-violet-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
-            <span className="font-semibold text-amber-300 block">
-              Development Test Environment & Academic Integrity Notice
+            <span className="font-bold text-indigo-950 block">
+              Assessment Integrity &amp; Non-Clinical Evaluation Notice
             </span>
-            <p className="text-amber-200/80 leading-relaxed">
-              These 30 questions are live AI-generated draft items retrieved directly from MongoDB. In accordance with
-              assessment delivery guidelines, candidate delivery APIs do not disclose correct answers or scoring keys.
-              QA Review Mode is activated for this session to inspect questions, candidate responses, and pedagogical explanations.
-              This prototype is for evaluation purposes and does not calculate clinical psychometric norms.
+            <p className="text-slate-600 leading-relaxed">
+              Questions are delivered directly from MongoDB with answer keys and scoring rubrics stripped from candidate responses. Scores reflect deterministic raw and percentage accuracy across cognitive domains rather than clinical psychometric diagnoses.
             </p>
           </div>
         </div>
 
         {/* Test Parameters Bar */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 flex items-center space-x-3">
-            <Clock className="w-5 h-5 text-purple-400 shrink-0" />
+          <div className="p-4 rounded-2xl bg-white border border-slate-200 flex items-center space-x-3 shadow-xs">
+            <Clock className="w-5 h-5 text-violet-600 shrink-0" />
             <div>
-              <span className="text-[10px] uppercase text-slate-500 font-semibold block">Assessment Mode</span>
-              <span className="text-xs sm:text-sm font-bold text-white">Untimed / Self-Paced</span>
+              <span className="text-[10px] uppercase text-slate-400 font-semibold block">Assessment Mode</span>
+              <span className="text-xs sm:text-sm font-bold text-indigo-950">Guided / Self-Paced</span>
             </div>
           </div>
-          <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 flex items-center space-x-3">
-            <Brain className="w-5 h-5 text-indigo-400 shrink-0" />
+          <div className="p-4 rounded-2xl bg-white border border-slate-200 flex items-center space-x-3 shadow-xs">
+            <Brain className="w-5 h-5 text-indigo-600 shrink-0" />
             <div>
-              <span className="text-[10px] uppercase text-slate-500 font-semibold block">Total Items</span>
-              <span className="text-xs sm:text-sm font-bold text-white">
+              <span className="text-[10px] uppercase text-slate-400 font-semibold block">Total Items</span>
+              <span className="text-xs sm:text-sm font-bold text-indigo-950">
                 {loadingQuestions ? 'Loading...' : `${questions.length || 30} Live Questions`}
               </span>
             </div>
           </div>
-          <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 flex items-center space-x-3">
-            <Compass className="w-5 h-5 text-cyan-400 shrink-0" />
+          <div className="p-4 rounded-2xl bg-white border border-slate-200 flex items-center space-x-3 shadow-xs">
+            <Compass className="w-5 h-5 text-violet-600 shrink-0" />
             <div>
-              <span className="text-[10px] uppercase text-slate-500 font-semibold block">Dimension</span>
-              <span className="text-xs sm:text-sm font-bold text-white">Logical Reasoning</span>
+              <span className="text-[10px] uppercase text-slate-400 font-semibold block">Blueprint</span>
+              <span className="text-xs sm:text-sm font-bold text-indigo-950">
+                {selectedAgeGroup === '7-12' ? 'Junior (7–12)' : 'Standard (13+)'}
+              </span>
             </div>
           </div>
-          <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 flex items-center space-x-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+          <div className="p-4 rounded-2xl bg-white border border-slate-200 flex items-center space-x-3 shadow-xs">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             <div>
-              <span className="text-[10px] uppercase text-slate-500 font-semibold block">Source</span>
-              <span className="text-xs sm:text-sm font-bold text-white">MongoDB Live Bank</span>
+              <span className="text-[10px] uppercase text-slate-400 font-semibold block">Source</span>
+              <span className="text-xs sm:text-sm font-bold text-indigo-950">MongoDB Live Bank</span>
             </div>
           </div>
         </div>
@@ -369,40 +507,40 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
           <Card variant="default">
             <CardHeader>
               <div className="flex items-center space-x-2 mb-1">
-                <LayoutGrid className="w-4 h-4 text-purple-400" />
-                <CardTitle className="text-base">Cognitive Coverage (30 Questions)</CardTitle>
+                <LayoutGrid className="w-4 h-4 text-violet-600" />
+                <CardTitle className="text-base text-indigo-950">Cognitive Coverage</CardTitle>
               </div>
               <CardDescription>
-                A balanced battery spanning core logical reasoning categories:
+                A balanced battery spanning core cognitive reasoning categories:
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-3 text-xs text-slate-300">
-              <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 flex items-start space-x-2.5">
-                <span className="w-5 h-5 rounded-full bg-purple-500/20 text-purple-300 font-bold flex items-center justify-center shrink-0 text-[10px]">1</span>
+            <CardContent className="space-y-3 text-xs text-slate-600">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start space-x-2.5">
+                <span className="w-5 h-5 rounded-full bg-violet-100 text-violet-700 font-bold flex items-center justify-center shrink-0 text-[10px]">1</span>
                 <div>
-                  <span className="font-semibold text-white block">Pattern Recognition & Matrix Progression:</span>
+                  <span className="font-bold text-indigo-950 block">Pattern Recognition &amp; Matrix Progression:</span>
                   Geometric transformations, alternating sequences, and symbolic progressions.
                 </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 flex items-start space-x-2.5">
-                <span className="w-5 h-5 rounded-full bg-indigo-500/20 text-indigo-300 font-bold flex items-center justify-center shrink-0 text-[10px]">2</span>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start space-x-2.5">
+                <span className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 font-bold flex items-center justify-center shrink-0 text-[10px]">2</span>
                 <div>
-                  <span className="font-semibold text-white block">Number & Letter Sequences:</span>
+                  <span className="font-bold text-indigo-950 block">Number &amp; Letter Sequences:</span>
                   Arithmetic/geometric rules, interleaved series, and alphanumeric patterns.
                 </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 flex items-start space-x-2.5">
-                <span className="w-5 h-5 rounded-full bg-cyan-500/20 text-cyan-300 font-bold flex items-center justify-center shrink-0 text-[10px]">3</span>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start space-x-2.5">
+                <span className="w-5 h-5 rounded-full bg-violet-100 text-violet-700 font-bold flex items-center justify-center shrink-0 text-[10px]">3</span>
                 <div>
-                  <span className="font-semibold text-white block">Logical Deduction & Syllogisms:</span>
+                  <span className="font-bold text-indigo-950 block">Logical Deduction &amp; Syllogisms:</span>
                   Multi-premise conditional logic, truth tables, and deductive constraints.
                 </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 flex items-start space-x-2.5">
-                <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold flex items-center justify-center shrink-0 text-[10px]">4</span>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start space-x-2.5">
+                <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 font-bold flex items-center justify-center shrink-0 text-[10px]">4</span>
                 <div>
-                  <span className="font-semibold text-white block">Analogies & Spatial Reasoning:</span>
-                  Relational mappings, odd-one-out classifications, and folded/rotated geometry.
+                  <span className="font-bold text-indigo-950 block">Analogies &amp; Spatial Reasoning:</span>
+                  Relational mappings, odd-one-out classifications, and rotated geometry.
                 </div>
               </div>
             </CardContent>
@@ -412,54 +550,55 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
           <Card variant="default">
             <CardHeader>
               <div className="flex items-center space-x-2 mb-1">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <CardTitle className="text-base">Session Instructions</CardTitle>
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                <CardTitle className="text-base text-indigo-950">Session Instructions</CardTitle>
               </div>
               <CardDescription>
                 Navigation features available during your session:
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-3 text-xs text-slate-300">
+            <CardContent className="space-y-3 text-xs text-slate-600">
               <div className="flex items-start space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <span>
-                  <strong>Flexible Navigation:</strong> Use Previous and Next buttons, or click any number on the 30-item palette to jump directly to any question.
+                  <strong className="text-indigo-950">Flexible Navigation:</strong> Use Previous and Next buttons, or click any number on the question palette to jump directly.
                 </span>
               </div>
               <div className="flex items-start space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <span>
-                  <strong>Answer Modification:</strong> You can modify or change your answer to any question at any time before final submission.
+                  <strong className="text-indigo-950">Answer Modification:</strong> Modify or change your answer to any question at any time before final submission.
                 </span>
               </div>
               <div className="flex items-start space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <span>
-                  <strong>Submission Review Dialog:</strong> A confirmation modal displays your attempted vs unanswered item counts before submitting.
+                  <strong className="text-indigo-950">Submission Review Dialog:</strong> A confirmation modal displays your attempted vs unanswered item counts before submitting.
                 </span>
               </div>
               <div className="flex items-start space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <span>
-                  <strong>QA Review Post-Submission:</strong> After submitting, review the full item breakdown including correct answers and pedagogical explanations.
+                  <strong className="text-indigo-950">65-Page Diagnostic Report:</strong> After submitting, view your scores and download your full 65-page PDF diagnostic dossier.
                 </span>
               </div>
 
-              {/* Development Mode Toggle */}
-              <div className="mt-4 pt-3 border-t border-slate-800 flex items-center justify-between">
-                <div>
-                  <span className="text-white font-medium block">QA Review Mode</span>
-                  <span className="text-[11px] text-slate-400">Reveal answer explanations post-test for inspection</span>
+              {import.meta.env.DEV && (
+                <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between">
+                  <div>
+                    <span className="text-indigo-950 font-semibold block">QA Review Mode (Dev)</span>
+                    <span className="text-[11px] text-slate-500">Reveal answer explanations post-test for inspection</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={isQaReviewMode}
+                    onChange={(e) => setIsQaReviewMode(e.target.checked)}
+                    className="w-4 h-4 rounded text-violet-600 focus:ring-violet-500 border-slate-300 cursor-pointer"
+                  />
                 </div>
-                <input
-                  type="checkbox"
-                  checked={isQaReviewMode}
-                  onChange={(e) => setIsQaReviewMode(e.target.checked)}
-                  className="w-4 h-4 rounded text-purple-600 focus:ring-purple-500 bg-slate-900 border-slate-700 cursor-pointer"
-                />
-              </div>
+              )}
             </CardContent>
-            <CardFooter className="pt-4 border-t border-slate-800/80">
+            <CardFooter className="pt-4 border-t border-slate-200">
               <Button
                 variant="primary"
                 size="md"
@@ -478,15 +617,29 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   }
 
   // ==========================================
+  // VIEW 1B: 5-STEP PRE-TEST REGISTRATION WIZARD
+  // ==========================================
+  if (testStage === 'pretest') {
+    return (
+      <PreTestWizard
+        initialAgeGroup={selectedAgeGroup}
+        questionCount={questions.length || 30}
+        onBackToOverview={() => setTestStage('intro')}
+        onLaunchAssessment={handleLaunchFromWizard}
+      />
+    );
+  }
+
+  // ==========================================
   // VIEW 2: INTERACTIVE ASSESSMENT RUNNER
   // ==========================================
   if (testStage === 'assessment') {
     if (!currentQuestion) {
       return (
-        <div className="max-w-md mx-auto p-8 rounded-2xl bg-slate-900 border border-slate-800 text-center space-y-4">
-          <AlertCircle className="w-10 h-10 text-amber-400 mx-auto" />
-          <h3 className="text-lg font-bold text-white">No Question Available</h3>
-          <p className="text-xs text-slate-400">Questions have not been loaded or the list is empty.</p>
+        <div className="max-w-md mx-auto p-8 rounded-2xl bg-white border border-slate-200 text-center space-y-4 shadow-sm">
+          <AlertCircle className="w-10 h-10 text-amber-500 mx-auto" />
+          <h3 className="text-lg font-bold text-indigo-950">No Question Available</h3>
+          <p className="text-xs text-slate-500">Questions have not been loaded or the list is empty.</p>
           <Button variant="primary" onClick={handleStartTest}>
             Reload Questions
           </Button>
@@ -669,7 +822,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
           </CardContent>
 
           {/* Navigation Controls */}
-          <CardFooter className="flex flex-wrap items-center justify-between gap-3 pt-6 border-t border-slate-800/80">
+          <CardFooter className="flex flex-wrap items-center justify-between gap-3 pt-6 border-t border-slate-200">
             <Button
               type="button"
               variant="outline"
@@ -710,71 +863,71 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
 
         {/* Submit Confirmation Modal */}
         {showSubmitModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-150">
-            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl space-y-6">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-in fade-in duration-150">
+            <div className="bg-white border border-violet-200 rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl space-y-6">
               <div className="space-y-2">
                 <div className="flex items-center space-x-2">
-                  <Badge variant="primary" size="sm">
+                  <span className="px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-800 text-[11px] font-bold">
                     Final Confirmation
-                  </Badge>
-                  {isQaReviewMode && (
-                    <Badge variant="warning" size="sm">
+                  </span>
+                  {import.meta.env.DEV && isQaReviewMode && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
                       QA Mode Active
-                    </Badge>
+                    </span>
                   )}
                 </div>
-                <h3 className="text-xl font-bold text-white">Submit Assessment Session</h3>
-                <p className="text-xs text-slate-300 leading-relaxed">
+                <h3 className="text-xl font-extrabold text-indigo-950">Submit Assessment Session</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
                   Please review your response summary before final evaluation.
                 </p>
               </div>
 
               {/* Counts Summary */}
               <div className="grid grid-cols-3 gap-3 text-center">
-                <div className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800">
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
                   <span className="text-[10px] uppercase text-slate-500 font-semibold block">Total</span>
-                  <span className="text-lg font-bold text-white font-mono">{totalQuestions}</span>
+                  <span className="text-lg font-extrabold text-indigo-950 font-mono">{totalQuestions}</span>
                 </div>
-                <div className="p-3 rounded-2xl bg-emerald-950/30 border border-emerald-500/30">
-                  <span className="text-[10px] uppercase text-emerald-400 font-semibold block">Attempted</span>
-                  <span className="text-lg font-bold text-emerald-300 font-mono">{attemptedCount}</span>
+                <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+                  <span className="text-[10px] uppercase text-emerald-700 font-semibold block">Attempted</span>
+                  <span className="text-lg font-extrabold text-emerald-800 font-mono">{attemptedCount}</span>
                 </div>
-                <div className="p-3 rounded-2xl bg-amber-950/30 border border-amber-500/30">
-                  <span className="text-[10px] uppercase text-amber-400 font-semibold block">Unanswered</span>
-                  <span className="text-lg font-bold text-amber-300 font-mono">{unansweredCount}</span>
+                <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200">
+                  <span className="text-[10px] uppercase text-amber-700 font-semibold block">Unanswered</span>
+                  <span className="text-lg font-extrabold text-amber-800 font-mono">{unansweredCount}</span>
                 </div>
               </div>
 
               {/* Warning if questions are left unanswered */}
               {unansweredCount > 0 ? (
-                <div className="p-3.5 rounded-2xl bg-amber-950/20 border border-amber-500/30 flex items-start space-x-2.5 text-xs text-amber-200">
-                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-start space-x-2.5 text-xs text-amber-900">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-semibold text-amber-300 block">
+                    <span className="font-bold text-amber-950 block">
                       You have {unansweredCount} unanswered {unansweredCount === 1 ? 'question' : 'questions'}.
                     </span>
-                    <p className="text-amber-200/80 mt-0.5">
+                    <p className="text-amber-800 mt-0.5">
                       You can return to the test to complete them or confirm and submit your current answers now.
                     </p>
                   </div>
                 </div>
               ) : (
-                <div className="p-3.5 rounded-2xl bg-emerald-950/20 border border-emerald-500/30 flex items-start space-x-2.5 text-xs text-emerald-200">
-                  <CheckCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-start space-x-2.5 text-xs text-emerald-900">
+                  <CheckCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-semibold text-emerald-300 block">
-                      All 30 questions have been answered!
+                    <span className="font-bold text-emerald-950 block">
+                      All {totalQuestions} questions have been answered!
                     </span>
-                    <p className="text-emerald-200/80 mt-0.5">
-                      Ready for server-side evaluation and QA review.
+                    <p className="text-emerald-800 mt-0.5">
+                      Ready for server-side evaluation and your 65-page diagnostic report.
                     </p>
                   </div>
                 </div>
               )}
 
               {submitError && (
-                <div className="p-3 rounded-xl bg-rose-950/30 border border-rose-500/30 text-xs text-rose-300 flex items-center space-x-2">
-                  <XCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center space-x-2">
+                  <XCircle className="w-4 h-4 shrink-0 text-rose-600" />
                   <span>{submitError}</span>
                 </div>
               )}
@@ -817,6 +970,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   return (
     <GeniusTestResultsView
       userProfile={userProfile}
+      persistedResult={persistedResult}
       reviewSummary={reviewSummary}
       onRetakeTest={handleRestartTest}
       onNavigateView={onNavigateView}

@@ -14,6 +14,7 @@ import {
   DraftAccessForbiddenError
 } from './question.service';
 import { sendApiResponse } from './response.helper';
+import { resolveCandidateUserId } from '../knowledge-graph/profile-tracker.controller';
 
 /**
  * Attaches notice header regarding pending authentication/authorization.
@@ -225,7 +226,7 @@ export async function getCandidateSessionHandler(
   res: Response
 ): Promise<void> {
   try {
-    const candidateId = req.header('x-user-id')?.trim() || 'demo-student';
+    const candidateId = resolveCandidateUserId(req);
     const result = await getCandidateSessionQuestions(req.query, candidateId);
     sendApiResponse(res, 200, {
       attemptId: result.attemptId,

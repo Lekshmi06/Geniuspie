@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import type { UniversityProgramDTO } from '@geniuspie/shared';
 import { Search, ExternalLink, Sparkles, BookmarkPlus, RotateCcw, Eye, X } from 'lucide-react';
 import { fetchAdmissionsPrograms, addToTracker } from '../api/unified-os.api';
@@ -22,6 +22,13 @@ const BASE_COUNTRY_OPTIONS = [
 interface AdmissionsViewProps {
   initialSearch?: string;
   compactHeader?: boolean;
+  onSelectProgram?: (program: UniversityProgramDTO) => void;
+  externalSync?: {
+    syncId: number;
+    query: string;
+    programs: UniversityProgramDTO[];
+    aiMode?: 'gemini' | 'rule-fallback';
+  } | null;
 }
 
 const MONOGRAM_COLORS = [
@@ -33,7 +40,9 @@ const MONOGRAM_COLORS = [
 
 export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   initialSearch = '',
-  compactHeader = false
+  compactHeader = false,
+  onSelectProgram,
+  externalSync
 }) => {
   const [programs, setPrograms] = useState<UniversityProgramDTO[]>([]);
   const [search, setSearch] = useState<string>(initialSearch);
@@ -46,26 +55,36 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [savedMap, setSavedMap] = useState<Record<string, boolean>>({});
   const [selectedProgram, setSelectedProgram] = useState<UniversityProgramDTO | null>(null);
+  const [page, setPage] = useState<number>(1);
+  const [hasMore, setHasMore] = useState<boolean>(false);
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const skipNextFilterLoadRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (initialSearch) setSearch(initialSearch);
   }, [initialSearch]);
 
   const loadPrograms = useCallback(
-    async (opts?: { live?: boolean; countryOverride?: string }) => {
+    async (opts?: { live?: boolean; countryOverride?: string; pageOverride?: number; append?: boolean }) => {
       setLoading(true);
       setError(null);
       const effectiveCountry =
         opts?.countryOverride !== undefined ? opts.countryOverride : country;
+      const effectivePage = opts?.pageOverride ?? 1;
       try {
         const res = await fetchAdmissionsPrograms({
           q: search.trim() || undefined,
           country: effectiveCountry || undefined,
           degreeLevel: degreeLevel || undefined,
           nriOnly: nriOnly ? true : undefined,
+          page: effectivePage,
+          limit: 12,
           live: opts?.live
         });
-        setPrograms(res.programs);
+        setPrograms((prev) => (opts?.append ? [...prev, ...res.programs] : res.programs));
+        setPage(res.page ?? effectivePage);
+        setHasMore(Boolean(res.hasMore));
+        setTotalCount(res.totalCount ?? res.programs.length);
         setAiMode(res.aiMode ?? null);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load university programs.');
@@ -77,8 +96,31 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   );
 
   useEffect(() => {
+    if (skipNextFilterLoadRef.current) {
+      skipNextFilterLoadRef.current = false;
+      return;
+    }
     loadPrograms();
   }, [country, degreeLevel, nriOnly]);
+
+  useEffect(() => {
+    if (!externalSync) return;
+    setPrograms(externalSync.programs);
+    setSearch(externalSync.query);
+    const detected = detectCountryInQuery(externalSync.query);
+    const nextCountry = detected || '';
+    if (nextCountry !== country) {
+      skipNextFilterLoadRef.current = true;
+      setCountry(nextCountry);
+    }
+    setTotalCount(externalSync.programs.length);
+    setHasMore(false);
+    setPage(1);
+    setError(null);
+    if (externalSync.aiMode) {
+      setAiMode(externalSync.aiMode);
+    }
+  }, [externalSync]);
 
   const handleLiveSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -336,6 +378,15 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
                       {prog.tuitionFee.period.replace('per_', '')}
                     </span>
                   </div>
+                  <div className="flex justify-between gap-2 pt-1 border-t border-slate-200/70 text-[11px] text-slate-500">
+                    <span>Source: {prog.source}</span>
+                    <span>
+                      Verified:{' '}
+                      {prog.lastVerifiedAt
+                        ? new Date(prog.lastVerifiedAt).toLocaleDateString()
+                        : 'Recent'}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -343,7 +394,9 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setSelectedProgram(prog)}
+                    onClick={() =>
+                      onSelectProgram ? onSelectProgram(prog) : setSelectedProgram(prog)
+                    }
                     className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <Eye className="w-3.5 h-3.5" />
@@ -371,7 +424,9 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setSelectedProgram(prog)}
+                    onClick={() =>
+                      onSelectProgram ? onSelectProgram(prog) : setSelectedProgram(prog)
+                    }
                     className="px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-bold cursor-pointer"
                   >
                     Details
@@ -380,6 +435,18 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {!loading && hasMore && (
+        <div className="flex items-center justify-center pt-2">
+          <button
+            type="button"
+            onClick={() => loadPrograms({ pageOverride: page + 1, append: true })}
+            className="px-5 py-2.5 rounded-xl bg-white border border-slate-200 hover:border-indigo-300 text-xs font-bold text-indigo-700 shadow-xs cursor-pointer"
+          >
+            Load More Programs ({programs.length} of {totalCount})
+          </button>
         </div>
       )}
 

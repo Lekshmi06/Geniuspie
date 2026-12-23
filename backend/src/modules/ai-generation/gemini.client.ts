@@ -280,6 +280,69 @@ export class LiveGeminiClient implements IGeminiClient {
       throw new Error(sanitizeApiErrorMessage(rawMsg, this.apiKey));
     }
   }
+
+  public async transcribeAudio(audioBase64: string, mimeType = 'audio/webm'): Promise<string> {
+    const cleanBase64 = audioBase64.replace(/^data:[^;]+;base64,/, '').trim();
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      this.modelName
+    )}:generateContent`;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': this.apiKey
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: mimeType || 'audio/webm',
+                    data: cleanBase64
+                  }
+                },
+                {
+                  text: 'Transcribe the spoken student question accurately into plain text. Return ONLY the transcript.'
+                }
+              ]
+            }
+          ],
+          generationConfig: {
+            temperature: 0.1
+          }
+        }),
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => '');
+        throw new Error(
+          sanitizeApiErrorMessage(`Gemini Audio HTTP ${response.status}: ${errBody}`, this.apiKey)
+        );
+      }
+
+      const payload = (await response.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const transcript =
+        payload.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text || '')
+          .join(' ')
+          .trim() || '';
+      return transcript;
+    } catch (err: unknown) {
+      clearTimeout(timeoutId);
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      throw new Error(sanitizeApiErrorMessage(rawMsg, this.apiKey));
+    }
+  }
 }
 
 /**

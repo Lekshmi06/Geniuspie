@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, ArrowRight, User, Calendar, GraduationCap, CheckCircle2 } from 'lucide-react';
-import logoImg from '../assets/logo.jpg';
+import logoImg from '../assets/geniuspie-logo.png';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '../components/ui/Card';

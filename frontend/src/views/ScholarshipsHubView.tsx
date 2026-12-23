@@ -1,7 +1,13 @@
-import React from 'react';
+import React, { useState } from 'react';
+import type {
+  OpportunityDTO,
+  OpportunityMatchResult,
+  RecommendedFilters,
+  UpsertStudentProfileInput
+} from '@geniuspie/shared';
 import { Bot, GraduationCap, KanbanSquare } from 'lucide-react';
 import { NavItemKey } from '../types/navigation';
-import { AiCounselorView } from './AiCounselorView';
+import { AiCounselorView, CounselorResultsSyncPayload } from './AiCounselorView';
 import { CareerScholarshipsView } from './CareerScholarshipsView';
 import { TrackerView } from './TrackerView';
 
@@ -9,6 +15,8 @@ interface ScholarshipsHubViewProps {
   onNavigate: (view: NavItemKey) => void;
   onEligibleCountChange?: (count: number) => void;
   onPrepForScholarship?: (examTag: string) => void;
+  onSelectScholarship?: (opportunity: OpportunityDTO) => void;
+  onSelectScholarshipCode?: (code: string) => void;
   initialSearch?: string;
 }
 
@@ -16,8 +24,38 @@ export const ScholarshipsHubView: React.FC<ScholarshipsHubViewProps> = ({
   onNavigate,
   onEligibleCountChange,
   onPrepForScholarship,
+  onSelectScholarship,
+  onSelectScholarshipCode,
   initialSearch
 }) => {
+  const [counselorPrompt, setCounselorPrompt] = useState<string>('');
+  const [counselorSync, setCounselorSync] = useState<{
+    syncId: number;
+    query: string;
+    matches: OpportunityMatchResult[];
+    recommendedFilters?: RecommendedFilters;
+    extractedProfile?: Partial<UpsertStudentProfileInput>;
+    aiMode?: 'gemini' | 'rule-fallback';
+  } | null>(null);
+
+  const handleCounselorResults = (payload: CounselorResultsSyncPayload) => {
+    const seen = new Set<string>();
+    const combined: OpportunityMatchResult[] = [];
+    for (const item of [...payload.matches, ...payload.closeMatches]) {
+      if (!seen.has(item.opportunity.code)) {
+        seen.add(item.opportunity.code);
+        combined.push(item);
+      }
+    }
+    setCounselorSync({
+      syncId: Date.now(),
+      query: payload.query,
+      matches: combined,
+      recommendedFilters: payload.recommendedFilters,
+      extractedProfile: payload.extractedProfile,
+      aiMode: payload.aiMode
+    });
+  };
   return (
     <div className="space-y-10 max-w-7xl mx-auto">
       {/* Quick Section Jump Bar */}
@@ -55,7 +93,15 @@ export const ScholarshipsHubView: React.FC<ScholarshipsHubViewProps> = ({
 
       {/* 1. Top: AI Counselor */}
       <section id="ai-counselor" className="scroll-mt-20 space-y-3">
-        <AiCounselorView compact scope="SCHOLARSHIPS" onNavigate={onNavigate} />
+        <AiCounselorView
+          compact
+          scope="SCHOLARSHIPS"
+          initialPrompt={counselorPrompt}
+          onClearInitialPrompt={() => setCounselorPrompt('')}
+          onNavigate={onNavigate}
+          onCounselorResults={handleCounselorResults}
+          onSelectScholarship={onSelectScholarship}
+        />
       </section>
 
       {/* 2. Middle: Scholarship Matcher */}
@@ -65,7 +111,13 @@ export const ScholarshipsHubView: React.FC<ScholarshipsHubViewProps> = ({
           onNavigate={onNavigate}
           onEligibleCountChange={onEligibleCountChange}
           onPrepForScholarship={onPrepForScholarship}
+          onSelectScholarship={onSelectScholarship}
+          onCheckEligibility={(opp) => {
+            setCounselorPrompt(`Check my eligibility for ${opp.title}`);
+            document.getElementById('ai-counselor')?.scrollIntoView({ behavior: 'smooth' });
+          }}
           initialSearch={initialSearch}
+          externalSync={counselorSync}
         />
       </section>
 
@@ -76,6 +128,7 @@ export const ScholarshipsHubView: React.FC<ScholarshipsHubViewProps> = ({
           initialFilter="SCHOLARSHIP"
           onNavigate={onNavigate}
           onOpenFullTracker={() => onNavigate('tracker')}
+          onSelectScholarshipCode={onSelectScholarshipCode}
         />
       </section>
     </div>

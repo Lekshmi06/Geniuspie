@@ -463,6 +463,25 @@ async function runMatchingAndAiChatTests(): Promise<void> {
         await StudentProfile.deleteMany({ userId: polandUser });
       }
     });
+
+    await test('GET /api/v1/opportunities/:id returns full Opportunity by code/id and 404 when missing', async () => {
+      const byCodeRes = await fetch(`${apiBase}/opportunities/IN-NSP-CENTRAL-SECTOR`);
+      assert.strictEqual(byCodeRes.status, 200);
+      const byCodeBody = await byCodeRes.json();
+      assert.strictEqual(byCodeBody.success, true);
+      assert.strictEqual(byCodeBody.data.opportunity.code, 'IN-NSP-CENTRAL-SECTOR');
+
+      const byIdRes = await fetch(`${apiBase}/opportunities/${byCodeBody.data.opportunity.id}`);
+      assert.strictEqual(byIdRes.status, 200);
+      const byIdBody = await byIdRes.json();
+      assert.strictEqual(byIdBody.data.opportunity.code, 'IN-NSP-CENTRAL-SECTOR');
+
+      const missingRes = await fetch(`${apiBase}/opportunities/NON-EXISTENT-OPP-999`);
+      assert.strictEqual(missingRes.status, 404);
+      const missingBody = await missingRes.json();
+      assert.strictEqual(missingBody.success, false);
+      assert.strictEqual(missingBody.error.code, 'OPPORTUNITY_NOT_FOUND');
+    });
   } finally {
     await StudentProfile.deleteMany({ userId: { $in: [studentA, studentB] } });
     await ApplicationTracker.deleteMany({ userId: { $in: [studentA, studentB] } });

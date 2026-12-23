@@ -31,6 +31,10 @@ export interface IUniversityProgramDocument extends Document {
     period: 'per_year' | 'per_semester' | 'total';
   };
   applicationUrl?: string;
+  officialUrl?: string;
+  sourcePortalName?: string;
+  deadline?: string;
+  needsReview?: boolean;
   eligibilityCriteria: EligibilityCriterion[];
   examRequirements: ExamRequirement[];
   documentRequirements: DocumentRequirement[];
@@ -80,6 +84,10 @@ const universityProgramSchema = new Schema<IUniversityProgramDocument>(
       }
     },
     applicationUrl: { type: String, trim: true },
+    officialUrl: { type: String, trim: true },
+    sourcePortalName: { type: String, trim: true },
+    deadline: { type: String, trim: true },
+    needsReview: { type: Boolean, default: false },
     eligibilityCriteria: {
       type: [
         new Schema(

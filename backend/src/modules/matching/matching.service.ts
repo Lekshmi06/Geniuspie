@@ -13,6 +13,7 @@ import {
   IUniversityProgramDocument
 } from '../knowledge-graph';
 import { IAssessmentResultDocument } from '../results/result.model';
+import { normalizeCountry, normalizeDegreeLevel } from './relevance.helper';
 
 export type ProfileLike = Partial<UpsertStudentProfileInput>;
 
@@ -176,9 +177,12 @@ function determineNextAction(
 export class MatchingService {
   static async evaluateOpportunities(
     profile: ProfileLike,
-    assessmentResult?: IAssessmentResultDocument | null
+    assessmentResult?: IAssessmentResultDocument | null,
+    options?: { includeNonExpired?: boolean }
   ): Promise<OpportunityMatchResult[]> {
-    const activeOpportunities = await Opportunity.find({ status: 'ACTIVE' });
+    const activeOpportunities = options?.includeNonExpired
+      ? await Opportunity.find({ status: { $ne: 'EXPIRED' as const } })
+      : await Opportunity.find({ status: 'ACTIVE' as const });
     const uploadedSet = new Set(
       (profile.uploadedDocuments ?? []).map((d) => d.trim().toLowerCase())
     );
@@ -215,9 +219,14 @@ export class MatchingService {
 
       const hasFailedMandatoryCriterion = missingCriteria.some((c) => c.isMandatory);
       const hasTargetLevel = Boolean(profile.targetLevel);
+      const normTarget = normalizeDegreeLevel(profile.targetLevel);
+      const normEdu = normalizeDegreeLevel(profile.educationLevel);
+      const normOpp = normalizeDegreeLevel(opp.level);
       const matchesTargetLevel = hasTargetLevel
-        ? opp.level === profile.targetLevel
-        : !profile.educationLevel || opp.level === profile.educationLevel;
+        ? opp.level === profile.targetLevel || (Boolean(normTarget) && normTarget === normOpp)
+        : !profile.educationLevel ||
+          opp.level === profile.educationLevel ||
+          (Boolean(normEdu) && normEdu === normOpp);
 
       const isFullyEligible =
         !hasFailedMandatoryCriterion &&
@@ -239,7 +248,11 @@ export class MatchingService {
       }
       if (
         Array.isArray(profile.targetCountries) &&
-        profile.targetCountries.some((c) => normalizeStr(c) === normalizeStr(opp.country))
+        profile.targetCountries.some((c) => {
+          const nc = normalizeCountry(c);
+          const no = normalizeCountry(opp.country);
+          return nc === no || no === 'global';
+        })
       ) {
         boost += 15;
       }
@@ -279,15 +292,18 @@ export class MatchingService {
     country?: string;
     degreeLevel?: string;
     nriQuotaAvailable?: boolean;
+    includeNonExpired?: boolean;
   }): Promise<IUniversityProgramDocument[]> {
-    const query: Record<string, unknown> = { status: 'ACTIVE' };
-    if (filters.country) {
+    const query: Record<string, unknown> = filters.includeNonExpired
+      ? { status: { $ne: 'EXPIRED' } }
+      : { status: 'ACTIVE' };
+    if (filters.country && !filters.includeNonExpired) {
       query.country = new RegExp(`^${filters.country.trim()}$`, 'i');
     }
-    if (filters.degreeLevel) {
+    if (filters.degreeLevel && !filters.includeNonExpired) {
       query.degreeLevel = filters.degreeLevel.trim().toUpperCase();
     }
-    if (filters.nriQuotaAvailable !== undefined) {
+    if (filters.nriQuotaAvailable !== undefined && !filters.includeNonExpired) {
       query.nriQuotaAvailable = filters.nriQuotaAvailable;
     }
 

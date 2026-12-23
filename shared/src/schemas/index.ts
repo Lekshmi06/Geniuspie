@@ -8,3 +8,5 @@ export * from './matching.schema.js';
 export * from './admin.schema.js';
 export * from './lms.schema.js';
 export * from './concierge.schema.js';
+export * from './pretest.schema.js';
+export * from './report.schema.js';

@@ -27,7 +27,12 @@ import type {
   MockSubmitResponseDTO,
   ConciergeCaseDTO,
   ConciergeStage,
-  CreateConciergeCaseRequest
+  CreateConciergeCaseRequest,
+  CandidateQuestionDTO,
+  TestReviewSummary,
+  CreatePreTestIntakeInput,
+  PreTestIntakeDTO,
+  DiagnosticReportDTO
 } from '@geniuspie/shared';
 
 const AUTH_TOKEN_STORAGE_KEY = 'geniuspie_auth_token';
@@ -226,8 +231,12 @@ export interface MatchedOpportunitiesResponse {
   userId: string;
   requiresParentalConsent: boolean;
   totalEvaluated: number;
+  totalCount?: number;
+  page?: number;
+  hasMore?: boolean;
   eligibleCount: number;
   matches: OpportunityMatchResult[];
+  closeMatches?: OpportunityMatchResult[];
   aiMode?: 'gemini' | 'rule-fallback';
   aiFallbackReason?: string | null;
 }
@@ -236,6 +245,13 @@ export async function getMatchedOpportunities(params?: {
   q?: string;
   country?: string;
   level?: string;
+  examRequired?: string;
+  status?: string;
+  fundingType?: string;
+  nationality?: string;
+  sortBy?: 'relevance' | 'deadline' | 'verified';
+  page?: number;
+  limit?: number;
   live?: boolean;
   attemptId?: string;
 } | string): Promise<MatchedOpportunitiesResponse> {
@@ -246,6 +262,13 @@ export async function getMatchedOpportunities(params?: {
     if (params.q) qsParams.set('q', params.q);
     if (params.country) qsParams.set('country', params.country);
     if (params.level) qsParams.set('level', params.level);
+    if (params.examRequired) qsParams.set('examRequired', params.examRequired);
+    if (params.status) qsParams.set('status', params.status);
+    if (params.fundingType) qsParams.set('fundingType', params.fundingType);
+    if (params.nationality) qsParams.set('nationality', params.nationality);
+    if (params.sortBy) qsParams.set('sortBy', params.sortBy);
+    if (params.page) qsParams.set('page', String(params.page));
+    if (params.limit) qsParams.set('limit', String(params.limit));
     if (params.live) qsParams.set('live', 'true');
     if (params.attemptId) qsParams.set('attemptId', params.attemptId);
   }
@@ -255,8 +278,19 @@ export async function getMatchedOpportunities(params?: {
 
 export const fetchMatchedOpportunities = getMatchedOpportunities;
 
+export async function getOpportunityById(
+  idOrCode: string
+): Promise<{ opportunity: OpportunityDTO }> {
+  return apiRequest<{ opportunity: OpportunityDTO }>(
+    `/opportunities/${encodeURIComponent(idOrCode)}`
+  );
+}
+
 export interface UniversityProgramsResponse {
   count: number;
+  totalCount?: number;
+  page?: number;
+  hasMore?: boolean;
   programs: UniversityProgramDTO[];
   aiMode?: 'gemini' | 'rule-fallback';
   aiFallbackReason?: string | null;
@@ -268,6 +302,8 @@ export async function getUniversityPrograms(filters?: {
   degreeLevel?: string;
   nriOnly?: boolean;
   nriQuotaAvailable?: boolean;
+  page?: number;
+  limit?: number;
   live?: boolean;
 }): Promise<UniversityProgramsResponse> {
   const params = new URLSearchParams();
@@ -278,6 +314,8 @@ export async function getUniversityPrograms(filters?: {
   if (nriFlag !== undefined) {
     params.set('nriQuotaAvailable', String(nriFlag));
   }
+  if (filters?.page) params.set('page', String(filters.page));
+  if (filters?.limit) params.set('limit', String(filters.limit));
   if (filters?.live) params.set('live', 'true');
   const qs = params.toString() ? `?${params.toString()}` : '';
   return apiRequest<UniversityProgramsResponse>(`/admissions/programs${qs}`);
@@ -416,6 +454,60 @@ export async function runAdminIngestion(): Promise<{
   );
 }
 
+export async function sweepExpiredAdmin(): Promise<{
+  opportunitiesExpired: number;
+  programsExpired: number;
+}> {
+  return apiRequest<{
+    opportunitiesExpired: number;
+    programsExpired: number;
+  }>(
+    '/admin/ingestion/sweep-expired',
+    { method: 'POST', body: JSON.stringify({}) },
+    { 'x-user-role': 'admin', 'x-user-id': 'admin-console' }
+  );
+}
+
+export async function verifyActiveLinksAdmin(): Promise<{
+  checkedCount: number;
+  brokenCount: number;
+  brokenItems: Array<{ code: string; title: string; url: string; reason: string }>;
+}> {
+  return apiRequest<{
+    checkedCount: number;
+    brokenCount: number;
+    brokenItems: Array<{ code: string; title: string; url: string; reason: string }>;
+  }>(
+    '/admin/ingestion/verify-links',
+    { method: 'POST', body: JSON.stringify({}) },
+    { 'x-user-role': 'admin', 'x-user-id': 'admin-console' }
+  );
+}
+
+export async function bulkApproveStagingItems(
+  stagingIds: string[],
+  overrides?: Record<string, unknown>
+): Promise<{
+  approvedCount: number;
+  failedCount: number;
+  approvedIds: string[];
+  errors: Array<{ stagingId: string; code?: string; message: string }>;
+}> {
+  return apiRequest<{
+    approvedCount: number;
+    failedCount: number;
+    approvedIds: string[];
+    errors: Array<{ stagingId: string; code?: string; message: string }>;
+  }>(
+    '/admin/staging/bulk-approve',
+    {
+      method: 'POST',
+      body: JSON.stringify({ stagingIds, overrides })
+    },
+    { 'x-user-role': 'admin', 'x-user-id': 'admin-console' }
+  );
+}
+
 // ============================================================
 // Scholarship LMS & Coaching APIs
 // ============================================================
@@ -512,4 +604,122 @@ export async function updateConciergeStage(
       body: JSON.stringify({ stage })
     }
   );
+}
+
+// ============================================================
+// Assessment Session & Persisted Results APIs
+// ============================================================
+
+export interface CandidateSessionResponse {
+  attemptId: string;
+  ageGroup: '7-12' | '13-plus';
+  themeVariant: 'junior' | 'standard';
+  totalQuestions: number;
+  questions: CandidateQuestionDTO[];
+  isPreviewMode?: boolean;
+}
+
+export async function startCandidateSession(params: {
+  ageGroup?: '7-12' | '13-plus';
+  previewDrafts?: boolean;
+  codePrefix?: string;
+  limit?: number;
+}): Promise<CandidateSessionResponse> {
+  const qs = new URLSearchParams();
+  if (params.ageGroup) qs.set('ageGroup', params.ageGroup);
+  if (params.previewDrafts) qs.set('previewDrafts', 'true');
+  if (params.codePrefix) qs.set('codePrefix', params.codePrefix);
+  if (params.limit) qs.set('limit', String(params.limit));
+  return apiRequest<CandidateSessionResponse>(`/questions/candidate-session?${qs.toString()}`);
+}
+
+export async function submitAttemptApi(
+  attemptId: string,
+  payload: {
+    answers: Record<string, string>;
+    questionIds: string[];
+    ageGroup?: '7-12' | '13-plus';
+    isQaReviewMode?: boolean;
+  }
+): Promise<AssessmentResultDTO & { items?: TestReviewSummary['items'] }> {
+  return apiRequest(`/attempts/${encodeURIComponent(attemptId)}/submit`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchLatestAssessmentResult(): Promise<AssessmentResultDTO> {
+  return apiRequest<AssessmentResultDTO>('/results/latest');
+}
+
+// ============================================================
+// Pre-Test Intake APIs
+// ============================================================
+
+export interface PreTestIntakeBundleResponse {
+  intake: PreTestIntakeDTO | null;
+  prefill: {
+    firstName: string;
+    lastName: string;
+    dateOfBirth: string;
+    age?: number;
+    email: string;
+    phone: string;
+    institutionOrOrg: string;
+    programOrRole: string;
+    preferredLanguage: string;
+  };
+}
+
+export async function fetchPreTestIntake(): Promise<PreTestIntakeBundleResponse> {
+  return apiRequest<PreTestIntakeBundleResponse>('/pretest/intake');
+}
+
+export async function savePreTestIntakeApi(
+  payload: CreatePreTestIntakeInput
+): Promise<{ intake: PreTestIntakeDTO }> {
+  return apiRequest<{ intake: PreTestIntakeDTO }>('/pretest/intake', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+// ============================================================
+// 65-Page Universal Diagnostic Report APIs
+// ============================================================
+
+export async function fetchDiagnosticReport(): Promise<DiagnosticReportDTO> {
+  return apiRequest<DiagnosticReportDTO>('/reports/diagnostic');
+}
+
+async function fetchReportHtmlBlob(preview: boolean): Promise<Blob> {
+  const token = getStoredAuthToken();
+  const qs = preview ? '?preview=true&autoprint=true' : '';
+  const res = await fetch(`${getApiBaseUrl()}/reports/diagnostic/download${qs}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined
+  });
+  if (!res.ok) {
+    throw new ApiClientError('REPORT_DOWNLOAD_FAILED', `Failed to load report (HTTP ${res.status})`, res.status);
+  }
+  const html = await res.text();
+  return new Blob([html], { type: 'text/html;charset=utf-8' });
+}
+
+export async function openDiagnosticReportHtml(): Promise<void> {
+  const blob = await fetchReportHtmlBlob(true);
+  const url = URL.createObjectURL(blob);
+  window.open(url, '_blank', 'noopener,noreferrer');
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function downloadDiagnosticReport(): Promise<void> {
+  const blob = await fetchReportHtmlBlob(false);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'GeniusPie-65-Page-Report.html';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

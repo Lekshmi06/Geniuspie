@@ -1,5 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import type { HealthCheckResponse, StudentProfileDTO } from '@geniuspie/shared';
+import type {
+  HealthCheckResponse,
+  OpportunityDTO,
+  StudentProfileDTO,
+  UniversityProgramDTO
+} from '@geniuspie/shared';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { NAVIGATION_ITEMS } from '../../config/navigation';
@@ -17,10 +22,14 @@ import { LearnPracticeView } from '../../views/LearnPracticeView';
 import { ConciergeView } from '../../views/ConciergeView';
 import { ProfileSettingsView } from '../../views/ProfileSettingsView';
 import { HelpSupportView } from '../../views/HelpSupportView';
-import { AdminDataOpsView } from '../../views/AdminDataOpsView';
+import { AdminIngestionView } from '../../views/AdminIngestionView';
+import { ScholarshipDetailView } from '../../views/ScholarshipDetailView';
+import { ProgramDetailView } from '../../views/ProgramDetailView';
 import { getMatchedOpportunities, getMyProfile } from '../../api/unified-os.api';
+import { useAuth } from '../../context/AuthContext';
 
 export const AppShell: React.FC = () => {
+  const { user } = useAuth();
   const [journeyStage, setJourneyStage] = useState<JourneyStage>('app');
   const [userProfile, setUserProfile] = useState<UserProfile>(INITIAL_USER_PROFILE);
   const [liveProfile, setLiveProfile] = useState<StudentProfileDTO | null>(null);
@@ -29,6 +38,12 @@ export const AppShell: React.FC = () => {
   const [eligibleCount, setEligibleCount] = useState<number | undefined>(undefined);
   const [globalSearch, setGlobalSearch] = useState<string>('');
   const [lmsExamTag, setLmsExamTag] = useState<string | undefined>(undefined);
+  const [selectedScholarship, setSelectedScholarship] = useState<{
+    idOrCode: string;
+    preview?: OpportunityDTO | null;
+  } | null>(null);
+  const [selectedProgram, setSelectedProgram] = useState<UniversityProgramDTO | null>(null);
+  const [counselorPrefill, setCounselorPrefill] = useState<string>('');
 
   const [healthData, setHealthData] = useState<HealthCheckResponse | null>(null);
   const [healthLoading, setHealthLoading] = useState<boolean>(false);
@@ -64,10 +79,10 @@ export const AppShell: React.FC = () => {
     checkHealth();
     getMyProfile()
       .then((res) => setLiveProfile(res.profile))
-      .catch(() => {});
+      .catch(() => { });
     getMatchedOpportunities()
       .then((res) => setEligibleCount(res.eligibleCount))
-      .catch(() => {});
+      .catch(() => { });
   }, [checkHealth]);
 
   const handleSaveProfile = (updatedFields: Partial<UserProfile>) => {
@@ -119,6 +134,34 @@ export const AppShell: React.FC = () => {
     : userProfile.educationLevel;
 
   const renderActiveView = () => {
+    if (selectedScholarship) {
+      return (
+        <ScholarshipDetailView
+          opportunityIdOrCode={selectedScholarship.idOrCode}
+          initialOpportunity={selectedScholarship.preview}
+          onBack={() => setSelectedScholarship(null)}
+          onAskAiCounselor={(opp) => {
+            setCounselorPrefill(`Check my eligibility for ${opp.title}`);
+            setSelectedScholarship(null);
+            setActiveView('ai-counselor');
+          }}
+        />
+      );
+    }
+
+    if (selectedProgram) {
+      return (
+        <ProgramDetailView
+          program={selectedProgram}
+          onBack={() => setSelectedProgram(null)}
+          onAskAiCounselor={() => {
+            setSelectedProgram(null);
+            setActiveView('admissions-ai-counselor');
+          }}
+        />
+      );
+    }
+
     switch (activeView) {
       case 'dashboard':
         return (
@@ -151,6 +194,12 @@ export const AppShell: React.FC = () => {
               setLmsExamTag(examTag);
               setActiveView('learn-practice');
             }}
+            onSelectScholarship={(opp) =>
+              setSelectedScholarship({ idOrCode: opp.code || opp.id, preview: opp })
+            }
+            onSelectScholarshipCode={(code) =>
+              setSelectedScholarship({ idOrCode: code, preview: null })
+            }
             initialSearch={globalSearch}
           />
         );
@@ -159,13 +208,21 @@ export const AppShell: React.FC = () => {
           <TrackerView
             initialFilter="SCHOLARSHIP"
             onNavigate={(view) => setActiveView(view)}
+            onSelectScholarshipCode={(code) =>
+              setSelectedScholarship({ idOrCode: code, preview: null })
+            }
           />
         );
       case 'ai-counselor':
         return (
           <AiCounselorView
             scope="SCHOLARSHIPS"
+            initialPrompt={counselorPrefill}
+            onClearInitialPrompt={() => setCounselorPrefill('')}
             onNavigate={(view) => setActiveView(view)}
+            onSelectScholarship={(opp) =>
+              setSelectedScholarship({ idOrCode: opp.code || opp.id, preview: opp })
+            }
           />
         );
       case 'admissions':
@@ -173,6 +230,7 @@ export const AppShell: React.FC = () => {
           <AdmissionsHubView
             onNavigate={(view) => setActiveView(view)}
             initialSearch={globalSearch}
+            onSelectProgram={(prog) => setSelectedProgram(prog)}
           />
         );
       case 'admissions-tracker':
@@ -187,6 +245,7 @@ export const AppShell: React.FC = () => {
           <AiCounselorView
             scope="ADMISSIONS"
             onNavigate={(view) => setActiveView(view)}
+            onSelectProgram={(prog) => setSelectedProgram(prog)}
           />
         );
       case 'learn-practice':
@@ -203,7 +262,20 @@ export const AppShell: React.FC = () => {
       case 'help-support':
         return <HelpSupportView />;
       case 'admin-data-ops':
-        return <AdminDataOpsView />;
+        return user?.role === 'ADMIN' ? (
+          <AdminIngestionView />
+        ) : (
+          <DashboardView
+            onNavigate={(view) => setActiveView(view)}
+            healthData={healthData}
+            healthLoading={healthLoading}
+            healthError={healthError}
+            healthLatency={healthLatency}
+            onRefreshHealth={checkHealth}
+            userProfile={userProfile}
+            onEligibleCountChange={setEligibleCount}
+          />
+        );
       default:
         return (
           <DashboardView
@@ -224,12 +296,17 @@ export const AppShell: React.FC = () => {
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col lg:flex-row antialiased">
       <Sidebar
         activeView={activeView}
-        onSelectView={(view) => setActiveView(view)}
+        onSelectView={(view) => {
+          setSelectedScholarship(null);
+          setSelectedProgram(null);
+          setActiveView(view);
+        }}
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         eligibleCount={eligibleCount}
         candidateName={candidateName}
         candidateSubtitle={candidateSubtitle}
+        userRole={user?.role}
       />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-screen">

@@ -14,6 +14,8 @@ import { aiCounselorRouter } from './modules/ai-counselor';
 import { authRouter, optionalAuthMiddleware } from './modules/auth';
 import { lmsRouter } from './modules/lms';
 import { conciergeRouter } from './modules/concierge';
+import { pretestRouter } from './modules/pretest';
+import { reportsRouter } from './modules/reports';
 import {
   generalApiLimiter,
   aiRateLimiter,
@@ -58,7 +60,7 @@ export const createApp = (): Application => {
     })
   );
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));
 
   // Tiered rate limiting & JWT extraction
@@ -81,6 +83,8 @@ export const createApp = (): Application => {
   app.use('/api/v1/ai', aiCounselorRouter);
   app.use('/api/v1/lms', lmsRouter);
   app.use('/api/v1/concierge', conciergeRouter);
+  app.use('/api/v1/pretest', pretestRouter);
+  app.use('/api/v1/reports', reportsRouter);
 
   // Fallback 404 handler
   app.use((_req, res) => {

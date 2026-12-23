@@ -46,7 +46,9 @@ export const opportunityMatchResultSchema = z.object({
   metCriteria: z.array(criterionEvaluationResultSchema),
   missingCriteria: z.array(criterionEvaluationResultSchema),
   missingDocuments: z.array(z.string()),
-  nextAction: nextActionSchema
+  nextAction: nextActionSchema,
+  relevanceScore: z.number().optional(),
+  matchReason: z.string().optional()
 });
 
 export type OpportunityMatchResult = z.infer<typeof opportunityMatchResultSchema>;
@@ -58,18 +60,37 @@ export const chatHistoryMessageSchema = z.object({
 
 export type ChatHistoryMessage = z.infer<typeof chatHistoryMessageSchema>;
 
-export const scholarshipChatInputSchema = z.object({
-  message: z.string().trim().min(1, 'message is required'),
-  conversationHistory: z.array(chatHistoryMessageSchema).optional(),
-  profileOverrides: upsertStudentProfileSchema.partial().optional(),
-  attemptId: z.string().trim().optional()
-});
+export const scholarshipChatInputSchema = z
+  .object({
+    message: z.string().trim().optional().default(''),
+    audioBase64: z.string().trim().optional(),
+    audioMimeType: z.string().trim().optional(),
+    scope: z.enum(['SCHOLARSHIPS', 'ADMISSIONS']).optional(),
+    conversationHistory: z.array(chatHistoryMessageSchema).optional(),
+    profileOverrides: upsertStudentProfileSchema.partial().optional(),
+    attemptId: z.string().trim().optional()
+  })
+  .refine((data) => Boolean(data.message?.trim() || data.audioBase64), {
+    message: 'Either message or audioBase64 is required'
+  });
 
 export type ScholarshipChatInput = z.infer<typeof scholarshipChatInputSchema>;
 
+export const recommendedFiltersSchema = z.object({
+  degree: z.string().optional(),
+  field: z.string().optional(),
+  country: z.string().optional(),
+  examRequired: z.string().optional(),
+  fundingType: z.string().optional()
+});
+
+export type RecommendedFilters = z.infer<typeof recommendedFiltersSchema>;
+
 export const scholarshipChatResponseSchema = z.object({
   assistantMessage: z.string(),
+  transcribedText: z.string().optional(),
   extractedProfile: upsertStudentProfileSchema.partial(),
+  recommendedFilters: recommendedFiltersSchema.optional(),
   intent: chatIntentSchema.optional(),
   matches: z.array(opportunityMatchResultSchema),
   closeMatches: z.array(opportunityMatchResultSchema),

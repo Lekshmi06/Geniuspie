@@ -1,8 +1,14 @@
-import type { IngestionRunSummaryDTO, IngestionTrigger } from '@geniuspie/shared';
-import { Opportunity, RawOpportunityStaging } from '../knowledge-graph';
-import { SourceRegistry } from './source-registry.model';
+import type {
+  ConnectorRunStat,
+  IngestionRunSummaryDTO,
+  IngestionTrigger
+} from '@geniuspie/shared';
+import { Opportunity } from '../knowledge-graph';
 import { RawScrapeJob } from './raw-scrape-job.model';
-import { LiveGeminiClient, sanitizeApiErrorMessage } from '../ai-generation/gemini.client';
+import { sweepExpiredListings, verifyActiveLinks } from './freshness.service';
+import { runScholarshipApiConnector } from './connectors/scholarship-api.connector';
+import { runUniversityApiConnector } from './connectors/university-api.connector';
+import { runOfficialPortalConnector } from './connectors/official-portal.connector';
 
 async function checkUrlReachable(url: string): Promise<boolean> {
   if (process.env.NODE_ENV === 'test') {
@@ -68,136 +74,46 @@ export async function runDeadlineAndLinkHealthAudit(): Promise<{
   return { expiredOpportunitiesClosed, brokenLinksFlagged, errors };
 }
 
-interface DiscoveredPortalItem {
-  code?: string;
-  title?: string;
-  provider?: string;
-  country?: string;
-  level?: string;
-  type?: string;
-  deadline?: string;
-  portalUrl?: string;
-  benefitsSummary?: string;
-  amountText?: string;
-}
-
-function computeConfidenceScore(item: DiscoveredPortalItem): {
-  score: number;
-  missingFields: string[];
-} {
-  const missingFields: string[] = [];
-  if (!item.title) missingFields.push('title');
-  if (!item.portalUrl) missingFields.push('applicationUrl');
-  if (!item.deadline) missingFields.push('deadline');
-  if (!item.benefitsSummary) missingFields.push('benefits');
-
-  const score = Math.max(0.4, Number((1 - missingFields.length * 0.14).toFixed(2)));
-  return { score, missingFields };
-}
-
 export async function runPortalIngestionJob(
-  triggeredBy: IngestionTrigger
+  triggeredBy: IngestionTrigger,
+  opts?: { sourceId?: string }
 ): Promise<IngestionRunSummaryDTO> {
   const startedAt = new Date();
   const jobId = `job_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
 
-  const sources = await SourceRegistry.find({ enabled: true });
-  let sourcesScanned = 0;
+  const connectorStats: ConnectorRunStat[] = [];
+  const errors: string[] = [];
   let newStagingItems = 0;
   let brokenLinksFlagged = 0;
-  const errors: string[] = [];
+  let sourcesScanned = 0;
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const useLiveGemini =
-    Boolean(apiKey) && process.env.DISABLE_LIVE_GEMINI_WEB !== 'true';
-  const geminiClient = useLiveGemini
-    ? new LiveGeminiClient(apiKey!, process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite')
-    : null;
+  // 1. Official SourceRegistry Portals (Gemini + HTML extraction)
+  const portalRes = await runOfficialPortalConnector(jobId, { sourceId: opts?.sourceId });
+  connectorStats.push(portalRes.stat);
+  newStagingItems += portalRes.stat.stagedCount;
+  brokenLinksFlagged += portalRes.brokenLinksFlagged;
+  sourcesScanned += portalRes.sourcesScanned;
+  errors.push(...portalRes.stat.errors);
 
-  for (const src of sources) {
-    sourcesScanned += 1;
-    let sourceDiscovered = 0;
-    let sourceFailed = false;
+  // 2. ScholarshipAPI.com & University Admissions Connectors (unless scoped to one sourceId)
+  if (!opts?.sourceId && process.env.NODE_ENV !== 'test') {
+    const schStat = await runScholarshipApiConnector(jobId);
+    connectorStats.push(schStat);
+    newStagingItems += schStat.stagedCount;
+    errors.push(...schStat.errors);
 
-    const baseReachable = await checkUrlReachable(src.baseUrl);
-    if (!baseReachable) {
-      brokenLinksFlagged += 1;
-      errors.push(`Source baseUrl unreachable (${src.sourceId}): ${src.baseUrl}`);
-    }
-
-    if (geminiClient) {
-      try {
-        const prompt = `List up to 2 currently active scholarships or programs from official portal "${src.name}" (${src.baseUrl}) in ${src.country}. Return ONLY valid JSON: {"items":[{"code":"SHORT-CODE","title":"...","provider":"${src.name}","country":"${src.country}","level":"UG","type":"SCHOLARSHIP","deadline":"YYYY-MM-DD or null","portalUrl":"${src.baseUrl}","benefitsSummary":"...","amountText":"..."}]}`;
-        const raw = await geminiClient.generateBatch(
-          prompt,
-          'Return strictly valid JSON {"items": [...]} for real opportunities from the specified official portal.'
-        );
-        const parsed = JSON.parse(raw) as { items?: DiscoveredPortalItem[] };
-
-        for (const item of parsed.items ?? []) {
-          if (!item.title) continue;
-          const code = (
-            item.code ||
-            `ING-${src.sourceId}-${item.title.replace(/[^a-zA-Z0-9]+/g, '-').slice(0, 18)}`
-          )
-            .toUpperCase()
-            .slice(0, 60);
-
-          const existsInProd = await Opportunity.findOne({ code });
-          const existsInStaging = await RawOpportunityStaging.findOne({
-            'extractedOpportunity.code': code
-          });
-
-          if (!existsInProd && !existsInStaging) {
-            const { score, missingFields } = computeConfidenceScore(item);
-            await RawOpportunityStaging.create({
-              sourceName: src.name,
-              sourceUrl: item.portalUrl || src.baseUrl,
-              rawPayload: { jobId, sourceId: src.sourceId, item },
-              extractedOpportunity: {
-                code,
-                source: src.name,
-                status: score < 0.85 || !item.deadline ? 'VERIFICATION_REQUIRED' : 'ACTIVE',
-                level: item.level || 'UG',
-                type: item.type || 'SCHOLARSHIP',
-                title: item.title,
-                provider: item.provider || src.name,
-                country: item.country || src.country,
-                deadline: item.deadline || undefined,
-                applicationUrl: item.portalUrl || src.baseUrl,
-                benefits: {
-                  summary: item.benefitsSummary || `Program from ${src.name}`,
-                  amountText: item.amountText
-                }
-              },
-              confidenceScore: score,
-              missingFields,
-              reviewStatus: 'PENDING'
-            });
-            newStagingItems += 1;
-            sourceDiscovered += 1;
-          }
-        }
-      } catch (err) {
-        sourceFailed = true;
-        const safe = sanitizeApiErrorMessage(
-          err instanceof Error ? err.message : String(err),
-          apiKey
-        );
-        errors.push(`Source ${src.sourceId} ingestion error: ${safe.slice(0, 120)}`);
-      }
-    }
-
-    src.lastRunAt = new Date();
-    src.lastStatus = sourceFailed ? 'PARTIAL' : baseReachable ? 'SUCCESS' : 'PARTIAL';
-    src.itemsDiscoveredCount = (src.itemsDiscoveredCount || 0) + sourceDiscovered;
-    await src.save();
+    const uniStat = await runUniversityApiConnector(jobId);
+    connectorStats.push(uniStat);
+    newStagingItems += uniStat.stagedCount;
+    errors.push(...uniStat.errors);
   }
 
-  const audit = await runDeadlineAndLinkHealthAudit();
-  brokenLinksFlagged += audit.brokenLinksFlagged;
-  errors.push(...audit.errors);
+  // 3. Automated Expiry Sweeper & Link Verification
+  const sweep = await sweepExpiredListings();
+  const linkAudit = await verifyActiveLinks();
+  brokenLinksFlagged += linkAudit.brokenLinksFlagged;
 
+  const totalExpired = sweep.expiredOpportunitiesClosed + sweep.expiredProgramsClosed;
   const finishedAt = new Date();
 
   await RawScrapeJob.create({
@@ -207,7 +123,7 @@ export async function runPortalIngestionJob(
     finishedAt,
     sourcesScanned,
     newStagingItems,
-    expiredOpportunitiesClosed: audit.expiredOpportunitiesClosed,
+    expiredOpportunitiesClosed: totalExpired,
     brokenLinksFlagged,
     jobErrors: errors
   });
@@ -219,8 +135,9 @@ export async function runPortalIngestionJob(
     finishedAt: finishedAt.toISOString(),
     sourcesScanned,
     newStagingItems,
-    expiredOpportunitiesClosed: audit.expiredOpportunitiesClosed,
+    expiredOpportunitiesClosed: totalExpired,
     brokenLinksFlagged,
-    errors
+    errors,
+    connectorStats
   };
 }

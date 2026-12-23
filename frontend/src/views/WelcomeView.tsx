@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   Award
 } from 'lucide-react';
-import logoImg from '../assets/logo.jpg';
+import logoImg from '../assets/geniuspie-logo.png';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Card, CardHeader, CardTitle, CardDescription } from '../components/ui/Card';

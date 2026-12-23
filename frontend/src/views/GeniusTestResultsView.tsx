@@ -1,37 +1,45 @@
 import React, { useState } from 'react';
+import type {
+  AssessmentResultDTO,
+  DiagnosticReportDTO,
+  TestReviewSummary
+} from '@geniuspie/shared';
 import {
-  Trophy,
-  Brain,
   AlertCircle,
-  RotateCcw,
   ArrowRight,
-  Sparkles,
-  Compass,
-  TrendingUp,
-  Target,
-  BookOpen,
   Award,
+  BookOpen,
   Calendar,
   Check,
-  ChevronDown,
-  ChevronUp,
+  Compass,
+  Download,
+  FileText,
+  Info,
+  Loader2,
+  Printer,
+  RotateCcw,
   ShieldCheck,
-  FileQuestion,
-  GraduationCap,
-  Info
+  Sparkles,
+  Target,
+  TrendingUp,
+  Trophy,
+  X
 } from 'lucide-react';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '../components/ui/Card';
-import { Button } from '../components/ui/Button';
-import { Badge } from '../components/ui/Badge';
+import { useAuth } from '../context/AuthContext';
+import {
+  downloadDiagnosticReport,
+  fetchDiagnosticReport,
+  openDiagnosticReportHtml
+} from '../api/unified-os.api';
 import { UserProfile } from '../types/journey';
 import { NavItemKey } from '../types/navigation';
-import { StaticTestResultsData } from '../types/testResults';
 import { MOCK_GENIUS_TEST_RESULTS } from '../data/mockTestResults';
-import type { TestReviewSummary } from '@geniuspie/shared';
+import { StaticTestResultsData } from '../types/testResults';
 
 interface GeniusTestResultsViewProps {
   userProfile?: UserProfile;
   resultsData?: StaticTestResultsData;
+  persistedResult?: AssessmentResultDTO | null;
   reviewSummary?: TestReviewSummary | null;
   onRetakeTest: () => void;
   onNavigateView?: (view: NavItemKey) => void;
@@ -40,24 +48,103 @@ interface GeniusTestResultsViewProps {
 export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
   userProfile,
   resultsData = MOCK_GENIUS_TEST_RESULTS,
+  persistedResult,
   reviewSummary,
   onRetakeTest,
   onNavigateView
 }) => {
-  const [showFullReport, setShowFullReport] = useState<boolean>(false);
+  const { user, profile } = useAuth();
   const [showDeveloperQa, setShowDeveloperQa] = useState<boolean>(false);
   const [qaFilter, setQaFilter] = useState<'all' | 'correct' | 'incorrect' | 'unanswered'>('all');
 
-  const candidateName = userProfile?.fullName || resultsData.candidateName;
-  const { performanceSummary, dimensions, strengths, areasForImprovement, recommendations } = resultsData;
+  // 65-Page Diagnostic Report Modal State
+  const [reportModalOpen, setReportModalOpen] = useState<boolean>(false);
+  const [reportLoading, setReportLoading] = useState<boolean>(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [diagnosticReport, setDiagnosticReport] = useState<DiagnosticReportDTO | null>(null);
+  const [printing, setPrinting] = useState<boolean>(false);
+  const [downloading, setDownloading] = useState<boolean>(false);
+
+  const isIllustrative = !persistedResult;
+
+  const activeResultsData: StaticTestResultsData = persistedResult
+    ? {
+        ...resultsData,
+        assessmentName: `Genius Cognitive & Aptitude Diagnostic (${persistedResult.ageGroup})`,
+        overallScore: persistedResult.overallPercentage,
+        maxScore: 100,
+        performanceLabel: persistedResult.overallTier,
+        completionDate: new Date(persistedResult.generatedAt).toLocaleDateString('en-US', {
+          year: 'numeric',
+          month: 'short',
+          day: 'numeric'
+        }),
+        performanceSummary: {
+          totalQuestions: persistedResult.totalQuestions,
+          attempted: persistedResult.attemptedCount,
+          correct: persistedResult.correctCount,
+          incorrect: persistedResult.incorrectCount,
+          unanswered: persistedResult.unansweredCount,
+          attemptedRate:
+            persistedResult.totalQuestions > 0
+              ? Math.round((persistedResult.attemptedCount / persistedResult.totalQuestions) * 100)
+              : 0,
+          accuracyRate:
+            persistedResult.attemptedCount > 0
+              ? Math.round((persistedResult.correctCount / persistedResult.attemptedCount) * 100)
+              : 0
+        },
+        dimensions: persistedResult.dimensionBreakdown.map((d) => ({
+          id: d.dimension,
+          name: d.dimension.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+          score: d.percentage,
+          maxScore: 100,
+          level:
+            d.proficiencyTier === 'Exceptional' || d.proficiencyTier === 'Advanced'
+              ? ('Advanced' as const)
+              : d.proficiencyTier === 'Proficient'
+                ? ('Proficient' as const)
+                : ('Developing' as const),
+          description: d.insightSummary
+        })),
+        strengths: persistedResult.topStrengths.map((s, idx) => ({
+          id: `str-${idx}`,
+          title: s,
+          context: 'Observed from deterministic dimension accuracy.'
+        })),
+        areasForImprovement: persistedResult.growthAreas.map((g, idx) => ({
+          id: `imp-${idx}`,
+          title: g,
+          action: 'Focus practice sessions in this cognitive dimension.'
+        })),
+        recommendations: persistedResult.recommendedFocus.map((r, idx) => ({
+          id: `rec-${idx}`,
+          activity: r,
+          focusArea: 'Cognitive Skill Building',
+          description: r,
+          difficulty: 'Intermediate' as const
+        }))
+      }
+    : resultsData;
+
+  const candidateName =
+    user?.fullName ||
+    profile?.fullName ||
+    userProfile?.fullName ||
+    (isIllustrative ? activeResultsData.candidateName : 'Candidate');
+
+  const { performanceSummary, dimensions, strengths, areasForImprovement, recommendations } =
+    activeResultsData;
 
   // SVG Circular Gauge Calculations (radius = 58, circumference ~ 364.4)
   const radius = 58;
   const circumference = 2 * Math.PI * radius;
-  const scorePercent = resultsData.overallScore / resultsData.maxScore;
+  const scorePercent =
+    activeResultsData.maxScore > 0
+      ? Math.max(0, Math.min(1, activeResultsData.overallScore / activeResultsData.maxScore))
+      : 0;
   const strokeDashoffset = circumference - scorePercent * circumference;
 
-  // Filter items for discrete Developer QA inspection if enabled
   const qaItems = reviewSummary?.items || [];
   const filteredQaItems = qaItems.filter((item) => {
     if (qaFilter === 'all') return true;
@@ -67,729 +154,568 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
     return true;
   });
 
+  const handleOpen65PageReport = async () => {
+    setReportModalOpen(true);
+    setReportLoading(true);
+    setReportError(null);
+    try {
+      const report = await fetchDiagnosticReport();
+      setDiagnosticReport(report);
+    } catch (err) {
+      setReportError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load diagnostic report. Complete an assessment first.'
+      );
+    } finally {
+      setReportLoading(false);
+    }
+  };
+
+  const handlePrintPdf = async () => {
+    setPrinting(true);
+    setReportError(null);
+    try {
+      await openDiagnosticReportHtml();
+    } catch (err) {
+      setReportError(err instanceof Error ? err.message : 'Unable to open print preview.');
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const handleDownloadHtml = async () => {
+    setDownloading(true);
+    setReportError(null);
+    try {
+      await downloadDiagnosticReport();
+    } catch (err) {
+      setReportError(err instanceof Error ? err.message : 'Unable to download report.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const totalForBar = Math.max(1, performanceSummary.totalQuestions);
+  const correctPctBar = Math.round((performanceSummary.correct / totalForBar) * 100);
+  const incorrectPctBar = Math.round((performanceSummary.incorrect / totalForBar) * 100);
+
   return (
-    <div className="space-y-8 max-w-5xl mx-auto pb-12 animate-in fade-in duration-200">
-      {/* =========================================================================
-          SECTION A: HERO BANNER & RESULT OVERVIEW
-          ========================================================================= */}
-      <div className="relative overflow-hidden rounded-3xl border border-purple-500/25 bg-gradient-to-br from-slate-900/95 via-purple-950/30 to-slate-900/95 p-6 sm:p-8 shadow-2xl">
-        {/* Glow backdrop decorative accent */}
-        <div className="absolute top-0 right-0 -mr-16 -mt-16 w-64 h-64 rounded-full bg-purple-500/10 blur-3xl pointer-events-none" />
-
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
-          <div className="space-y-3 max-w-2xl">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="primary" size="sm">
-                Cognitive Diagnostic Report
-              </Badge>
-              <Badge variant="warning" size="sm">
-                Demonstration Result (Mock Data)
-              </Badge>
-              <span className="text-xs text-purple-300 font-mono">
-                {resultsData.assessmentVersion}
+    <div className="space-y-7 max-w-5xl mx-auto pb-12 font-sans text-slate-800">
+      {/* SECTION A: CLEAN LAVENDER/WHITE RESULT HERO */}
+      <div className="rounded-3xl border border-violet-200/80 bg-gradient-to-br from-violet-50/70 via-white to-white p-6 sm:p-8 shadow-sm">
+        <div className="flex flex-col md:flex-row items-center justify-between gap-8">
+          <div className="space-y-4 flex-1 text-center md:text-left">
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
+              <span className="px-3 py-1 rounded-full bg-violet-100 text-violet-800 text-xs font-bold inline-flex items-center gap-1.5">
+                <Trophy className="w-3.5 h-3.5" />
+                Assessment Complete
               </span>
+              {isIllustrative ? (
+                <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-bold">
+                  Illustrative Preview
+                </span>
+              ) : (
+                <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                  Verified Deterministic Score
+                </span>
+              )}
             </div>
 
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-white tracking-tight">
-              Your Genius Test Results
-            </h1>
-
-            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              Assessment completed for <strong className="text-white font-semibold">{candidateName}</strong> on{' '}
-              <span className="text-purple-300 font-mono">{resultsData.completionDate}</span>. Below is your detailed
-              diagnostic evaluation spanning key cognitive dimensions, strengths, and recommended practice domains.
-            </p>
-          </div>
-
-          {/* Action buttons in hero */}
-          <div className="shrink-0 flex flex-wrap items-center gap-3">
-            <Button
-              variant="outline"
-              size="md"
-              leftIcon={<RotateCcw className="w-4 h-4" />}
-              onClick={onRetakeTest}
-            >
-              Retake Test
-            </Button>
-            {onNavigateView && (
-              <Button
-                variant="secondary"
-                size="md"
-                rightIcon={<ArrowRight className="w-4 h-4" />}
-                onClick={() => onNavigateView('dashboard')}
-              >
-                Back to Dashboard
-              </Button>
-            )}
-            <Button
-              variant="primary"
-              size="md"
-              leftIcon={<Award className="w-4 h-4" />}
-              onClick={() => setShowFullReport(!showFullReport)}
-              className="shadow-md shadow-purple-900/40"
-            >
-              {showFullReport ? 'Hide Full Report' : 'View Full Report'}
-            </Button>
-          </div>
-        </div>
-
-        {/* Mock Data Disclaimer Banner */}
-        <div className="mt-6 p-3.5 rounded-2xl bg-amber-950/20 border border-amber-500/30 flex items-start space-x-3 text-xs text-amber-200">
-          <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <p className="leading-relaxed">
-            <strong className="text-amber-300">Demonstration Notice:</strong> {resultsData.disclaimer}
-          </p>
-        </div>
-      </div>
-
-      {/* =========================================================================
-          SECTIONS A & B: SCORE INDICATOR & PERFORMANCE SUMMARY
-          ========================================================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* A. Visual Circular Score Indicator Card */}
-        <Card variant="elevated" className="lg:col-span-5 border-purple-500/20 bg-slate-900/90 shadow-xl flex flex-col justify-between p-6">
-          <CardHeader className="p-0 pb-4 border-b border-slate-800">
-            <div className="flex items-center justify-between">
-              <span className="text-xs uppercase font-bold text-purple-400 tracking-wider flex items-center gap-1.5">
-                <Trophy className="w-4 h-4" />
-                Overall Cognitive Score
-              </span>
-              <Badge variant="warning" size="sm">
-                Illustrative Mock Tier
-              </Badge>
-            </div>
-            <CardTitle className="text-xl font-bold text-white mt-1">
-              Composite Evaluation
-            </CardTitle>
-          </CardHeader>
-
-          <CardContent className="p-0 py-6 flex flex-col items-center justify-center">
-            {/* Circular SVG Gauge */}
-            <div className="relative w-44 h-44 flex items-center justify-center">
-              <svg className="w-full h-full transform -rotate-90" viewBox="0 0 140 140">
-                <circle
-                  cx="70"
-                  cy="70"
-                  r={radius}
-                  stroke="currentColor"
-                  strokeWidth="10"
-                  className="text-slate-800"
-                  fill="transparent"
-                />
-                <circle
-                  cx="70"
-                  cy="70"
-                  r={radius}
-                  stroke="url(#purpleGradient)"
-                  strokeWidth="10"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={strokeDashoffset}
-                  strokeLinecap="round"
-                  className="transition-all duration-1000 ease-out"
-                  fill="transparent"
-                />
-                <defs>
-                  <linearGradient id="purpleGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#8b5cf6" />
-                    <stop offset="100%" stopColor="#6366f1" />
-                  </linearGradient>
-                </defs>
-              </svg>
-
-              {/* Inside Gauge Text */}
-              <div className="absolute flex flex-col items-center justify-center text-center">
-                <span className="text-4xl font-extrabold text-white tracking-tight">
-                  {resultsData.overallScore}
-                </span>
-                <span className="text-xs font-semibold text-slate-400">
-                  / {resultsData.maxScore}
-                </span>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-purple-400 mt-1">
-                  Overall Index
-                </span>
-              </div>
-            </div>
-
-            {/* Performance Label Pill */}
-            <div className="mt-4 text-center space-y-1.5">
-              <span className="inline-block px-3.5 py-1 rounded-full text-sm font-bold bg-purple-950/60 border border-purple-500/40 text-purple-200">
-                {resultsData.performanceLabel}
-              </span>
-              <p className="text-[11px] text-amber-300/80 font-medium">
-                [Illustrative Mock Performance Interpretation]
+            <div>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-indigo-950 tracking-tight">
+                Your Genius Test Results
+              </h2>
+              <p className="text-sm text-slate-600 mt-1">
+                {activeResultsData.assessmentName}
               </p>
             </div>
-          </CardContent>
 
-          <CardFooter className="p-0 pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
-            <span className="flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-purple-400" />
-              {resultsData.completionDate}
-            </span>
-            <span className="font-mono text-purple-300">
-              Diagnostic v1.0
-            </span>
-          </CardFooter>
-        </Card>
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 text-xs text-slate-600">
+              <div className="flex items-center gap-2 bg-white px-3.5 py-2 rounded-xl border border-slate-200">
+                <span className="text-slate-400">Candidate:</span>
+                <span className="text-indigo-950 font-bold">{candidateName}</span>
+              </div>
+              <div className="flex items-center gap-1.5 bg-white px-3.5 py-2 rounded-xl border border-slate-200">
+                <Calendar className="w-3.5 h-3.5 text-violet-600" />
+                <span>{activeResultsData.completionDate}</span>
+              </div>
+            </div>
 
-        {/* B. Assessment Performance Summary Card */}
-        <Card variant="elevated" className="lg:col-span-7 border-slate-800 bg-slate-900/90 shadow-xl flex flex-col justify-between p-6">
-          <CardHeader className="p-0 pb-4 border-b border-slate-800">
-            <div className="flex items-center justify-between">
-              <span className="text-xs uppercase font-bold text-slate-400 tracking-wider flex items-center gap-1.5">
-                <Target className="w-4 h-4 text-emerald-400" />
-                Response Distribution
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 pt-1">
+              <button
+                type="button"
+                onClick={handleOpen65PageReport}
+                className="px-5 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-md shadow-violet-200 cursor-pointer transition-all"
+              >
+                <FileText className="w-4 h-4" />
+                <span>View / Download 65-Page Report (PDF)</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRetakeTest}
+                className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Retake Assessment</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Centered SVG Score Ring */}
+          <div className="shrink-0 flex flex-col items-center justify-center p-6 rounded-2xl bg-white border border-violet-100 shadow-sm min-w-[210px]">
+            <div className="relative w-36 h-36 flex items-center justify-center">
+              <svg className="w-36 h-36 -rotate-90" viewBox="0 0 140 140">
+                <circle
+                  cx="70"
+                  cy="70"
+                  r={radius}
+                  stroke="#EDE9FE"
+                  strokeWidth="12"
+                  fill="none"
+                />
+                <circle
+                  cx="70"
+                  cy="70"
+                  r={radius}
+                  stroke="#6D28D9"
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                  fill="none"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={strokeDashoffset}
+                  className="transition-all duration-700 ease-out"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                <span className="text-3xl font-black text-indigo-950 leading-none">
+                  {activeResultsData.overallScore}
+                </span>
+                <span className="text-[11px] font-bold text-slate-400 mt-1">
+                  / {activeResultsData.maxScore}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-3 text-center">
+              <span className="inline-block px-3 py-1 rounded-full bg-violet-100 text-violet-800 text-xs font-bold">
+                {activeResultsData.performanceLabel}
               </span>
-              <span className="text-xs font-mono text-slate-400">
-                {performanceSummary.attemptedRate}% Attempted
+              <span className="block text-[10px] text-slate-400 uppercase tracking-wider mt-1.5 font-semibold">
+                Overall Cognitive Score
               </span>
             </div>
-            <CardTitle className="text-xl font-bold text-white mt-1">
-              Assessment Performance
-            </CardTitle>
-            <CardDescription className="text-xs text-slate-400">
-              Breakdown of 30 logical reasoning assessment items evaluated in this battery.
-            </CardDescription>
-          </CardHeader>
-
-          <CardContent className="p-0 py-6 space-y-6">
-            {/* Visual Segmented Progress Bar */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-medium">
-                <span className="text-slate-300">Question Outcome Distribution</span>
-                <span className="text-emerald-400 font-mono">
-                  {performanceSummary.accuracyRate}% Accuracy on Attempted
-                </span>
-              </div>
-              <div className="h-3.5 w-full rounded-full bg-slate-800 overflow-hidden flex">
-                <div
-                  className="bg-emerald-500 transition-all duration-700"
-                  style={{ width: `${(performanceSummary.correct / performanceSummary.totalQuestions) * 100}%` }}
-                  title={`Correct: ${performanceSummary.correct}`}
-                />
-                <div
-                  className="bg-rose-500 transition-all duration-700"
-                  style={{ width: `${(performanceSummary.incorrect / performanceSummary.totalQuestions) * 100}%` }}
-                  title={`Incorrect: ${performanceSummary.incorrect}`}
-                />
-                <div
-                  className="bg-amber-500 transition-all duration-700"
-                  style={{ width: `${(performanceSummary.unanswered / performanceSummary.totalQuestions) * 100}%` }}
-                  title={`Unanswered: ${performanceSummary.unanswered}`}
-                />
-              </div>
-
-              {/* Progress Bar Legend */}
-              <div className="flex flex-wrap items-center gap-4 text-xs pt-1">
-                <div className="flex items-center space-x-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-                  <span className="text-slate-300">Correct ({performanceSummary.correct})</span>
-                </div>
-                <div className="flex items-center space-x-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0" />
-                  <span className="text-slate-300">Incorrect ({performanceSummary.incorrect})</span>
-                </div>
-                <div className="flex items-center space-x-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
-                  <span className="text-slate-300">Unanswered ({performanceSummary.unanswered})</span>
-                </div>
-              </div>
-            </div>
-
-            {/* 4 Performance Metric Cards Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 text-left">
-                <span className="text-[10px] uppercase font-semibold text-slate-500 block">Total Items</span>
-                <span className="text-xl font-bold text-white font-mono mt-0.5 block">
-                  {performanceSummary.totalQuestions}
-                </span>
-                <span className="text-[10px] text-slate-400 mt-1 block">Full Battery</span>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 text-left">
-                <span className="text-[10px] uppercase font-semibold text-purple-400 block">Attempted</span>
-                <span className="text-xl font-bold text-purple-300 font-mono mt-0.5 block">
-                  {performanceSummary.attempted}
-                </span>
-                <span className="text-[10px] text-purple-400/80 mt-1 block">
-                  {performanceSummary.attemptedRate}% Completed
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 text-left">
-                <span className="text-[10px] uppercase font-semibold text-emerald-400 block">Correct</span>
-                <span className="text-xl font-bold text-emerald-300 font-mono mt-0.5 block">
-                  {performanceSummary.correct}
-                </span>
-                <span className="text-[10px] text-emerald-400/80 mt-1 block">
-                  {Math.round((performanceSummary.correct / performanceSummary.totalQuestions) * 100)}% Total
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-rose-950/30 border border-rose-500/30 text-left">
-                <span className="text-[10px] uppercase font-semibold text-rose-400 block">Incorrect</span>
-                <span className="text-xl font-bold text-rose-300 font-mono mt-0.5 block">
-                  {performanceSummary.incorrect}
-                </span>
-                <span className="text-[10px] text-rose-400/80 mt-1 block">
-                  {Math.round((performanceSummary.incorrect / performanceSummary.totalQuestions) * 100)}% Error
-                </span>
-              </div>
-            </div>
-          </CardContent>
-
-          <CardFooter className="p-0 pt-4 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
-            <span>Untimed Administration</span>
-            <span className="text-amber-400 font-medium">
-              {performanceSummary.unanswered} Unanswered Items
-            </span>
-          </CardFooter>
-        </Card>
+          </div>
+        </div>
       </div>
 
-      {/* =========================================================================
-          SECTION C: COGNITIVE DIMENSION BREAKDOWN
-          ========================================================================= */}
-      <Card variant="elevated" className="border-slate-800 bg-slate-900/90 shadow-xl p-6">
-        <CardHeader className="p-0 pb-4 border-b border-slate-800">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span className="text-xs uppercase font-bold text-purple-400 tracking-wider flex items-center gap-1.5">
-                <Brain className="w-4 h-4" />
-                Cognitive Subscale Profile
-              </span>
-              <CardTitle className="text-xl font-bold text-white mt-1">
-                Cognitive Dimension Breakdown
-              </CardTitle>
-            </div>
-            <Badge variant="warning" size="sm">
-              Illustrative Mock Data
-            </Badge>
+      {/* Illustrative Notice ONLY if isIllustrative === true */}
+      {isIllustrative && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs text-amber-900">
+          <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold block">Demonstration Notice</span>
+            <p className="text-amber-800 mt-0.5">
+              Showing illustrative sample metrics because no submitted attempt was attached. Complete an active Genius Test to generate your persisted diagnostic report.
+            </p>
           </div>
-          <CardDescription className="text-xs text-slate-400 mt-1">
-            Illustrative mock subscale scores and competency tiers displayed for interface demonstration only.
-          </CardDescription>
-        </CardHeader>
+        </div>
+      )}
 
-        <CardContent className="p-0 pt-6 space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {dimensions.map((dim) => {
-              const isAdvanced = dim.level === 'Advanced';
-              return (
-                <div
-                  key={dim.id}
-                  className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800/80 hover:border-slate-700 transition-all space-y-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-white">
-                      {dim.name}
-                    </span>
-                    <div className="flex items-center space-x-2">
-                      <Badge
-                        variant={isAdvanced ? 'success' : 'primary'}
-                        size="sm"
-                      >
-                        Mock: {dim.level}
-                      </Badge>
-                      <span className="text-sm font-extrabold text-white font-mono">
-                        {dim.score}
-                        <span className="text-slate-500 text-xs font-normal">/100</span>
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Dimension Horizontal Progress Bar */}
-                  <div className="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-700 ${
-                        isAdvanced
-                          ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
-                          : 'bg-gradient-to-r from-violet-500 to-indigo-400'
-                      }`}
-                      style={{ width: `${dim.score}%` }}
-                    />
-                  </div>
-
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    {dim.description}
-                  </p>
-                </div>
-              );
-            })}
+      {/* SECTION B: HIGH-CONTRAST RESPONSE SUMMARY */}
+      <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-extrabold text-indigo-950">
+              Assessment Performance Summary
+            </h3>
+            <p className="text-xs text-slate-500">
+              Item completion and deterministic accuracy breakdown
+            </p>
           </div>
-        </CardContent>
-      </Card>
+          <span className="text-xs font-semibold text-violet-700 bg-violet-50 px-3 py-1 rounded-full border border-violet-100">
+            Attempt Rate: {performanceSummary.attemptedRate}% • Accuracy: {performanceSummary.accuracyRate}%
+          </span>
+        </div>
 
-      {/* =========================================================================
-          SECTIONS D & E: STRENGTHS & AREAS FOR IMPROVEMENT
-          ========================================================================= */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* D. Strengths Card */}
-        <Card variant="elevated" className="border-emerald-500/20 bg-slate-900/90 shadow-xl p-6">
-          <CardHeader className="p-0 pb-4 border-b border-slate-800">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <span className="p-2 rounded-xl bg-emerald-950/50 text-emerald-400 border border-emerald-500/30">
-                  <Sparkles className="w-4 h-4" />
-                </span>
-                <div>
-                  <CardTitle className="text-lg font-bold text-white">
-                    Identified Strengths
-                  </CardTitle>
-                  <CardDescription className="text-xs text-slate-400">
-                    Illustrative sample strengths generated from mock demonstration data
-                  </CardDescription>
-                </div>
-              </div>
-              <Badge variant="warning" size="sm">
-                Mock Insights
-              </Badge>
-            </div>
-          </CardHeader>
-
-          <CardContent className="p-0 pt-5 space-y-3.5">
-            {strengths.map((item) => (
-              <div
-                key={item.id}
-                className="p-3.5 rounded-2xl bg-emerald-950/20 border border-emerald-500/30 flex items-start space-x-3 text-xs"
-              >
-                <div className="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0 mt-0.5">
-                  <Check className="w-3.5 h-3.5" />
-                </div>
-                <div className="space-y-1">
-                  <h4 className="font-bold text-white text-xs sm:text-sm">
-                    {item.title}
-                  </h4>
-                  <p className="text-slate-300 leading-relaxed text-xs">
-                    {item.context}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-
-        {/* E. Areas for Improvement Card */}
-        <Card variant="elevated" className="border-amber-500/20 bg-slate-900/90 shadow-xl p-6">
-          <CardHeader className="p-0 pb-4 border-b border-slate-800">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <span className="p-2 rounded-xl bg-amber-950/50 text-amber-400 border border-amber-500/30">
-                  <TrendingUp className="w-4 h-4" />
-                </span>
-                <div>
-                  <CardTitle className="text-lg font-bold text-white">
-                    Areas for Improvement
-                  </CardTitle>
-                  <CardDescription className="text-xs text-slate-400">
-                    Illustrative sample improvement areas based on demonstration mock scoring
-                  </CardDescription>
-                </div>
-              </div>
-              <Badge variant="warning" size="sm">
-                Mock Guidance
-              </Badge>
-            </div>
-          </CardHeader>
-
-          <CardContent className="p-0 pt-5 space-y-3.5">
-            {areasForImprovement.map((item) => (
-              <div
-                key={item.id}
-                className="p-3.5 rounded-2xl bg-amber-950/20 border border-amber-500/30 flex items-start space-x-3 text-xs"
-              >
-                <div className="w-6 h-6 rounded-full bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
-                  <Target className="w-3.5 h-3.5" />
-                </div>
-                <div className="space-y-1">
-                  <h4 className="font-bold text-white text-xs sm:text-sm">
-                    {item.title}
-                  </h4>
-                  <p className="text-slate-300 leading-relaxed text-xs">
-                    {item.action}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* =========================================================================
-          SECTION F: RECOMMENDATIONS
-          ========================================================================= */}
-      <Card variant="elevated" className="border-slate-800 bg-slate-900/90 shadow-xl p-6">
-        <CardHeader className="p-0 pb-4 border-b border-slate-800">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center space-x-2">
-              <span className="p-2 rounded-xl bg-indigo-950/50 text-indigo-400 border border-indigo-500/30">
-                <BookOpen className="w-4 h-4" />
-              </span>
-              <div>
-                <CardTitle className="text-lg font-bold text-white">
-                  Recommended Learning Activities
-                </CardTitle>
-                <CardDescription className="text-xs text-slate-400">
-                  Tailored exercises to further sharpen and balance your aptitude profile
-                </CardDescription>
-              </div>
-            </div>
-            <Badge variant="outline" size="sm">
-              Self-Directed Practice
-            </Badge>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+              Total Items
+            </span>
+            <span className="text-2xl font-black text-indigo-950 mt-1 block">
+              {performanceSummary.totalQuestions}
+            </span>
           </div>
-        </CardHeader>
-
-        <CardContent className="p-0 pt-6 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {recommendations.map((rec) => (
-              <div
-                key={rec.id}
-                className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 hover:border-purple-500/40 transition-all flex flex-col justify-between"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Badge variant="primary" size="sm" className="text-[10px]">
-                      {rec.focusArea}
-                    </Badge>
-                    <span className="text-[10px] text-slate-500 font-mono">
-                      {rec.difficulty}
-                    </span>
-                  </div>
-                  <h4 className="font-bold text-white text-sm">
-                    {rec.activity}
-                  </h4>
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    {rec.description}
-                  </p>
-                </div>
-
-                <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-purple-300">
-                  <span className="font-medium text-[11px]">Recommended Workout</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </div>
-              </div>
-            ))}
+          <div className="p-4 rounded-2xl bg-violet-50 border border-violet-200 text-center">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700 block">
+              Attempted
+            </span>
+            <span className="text-2xl font-black text-violet-900 mt-1 block">
+              {performanceSummary.attempted}
+            </span>
           </div>
+          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-center">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
+              Correct
+            </span>
+            <span className="text-2xl font-black text-emerald-900 mt-1 block">
+              {performanceSummary.correct}
+            </span>
+          </div>
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-center">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 block">
+              Incorrect
+            </span>
+            <span className="text-2xl font-black text-rose-900 mt-1 block">
+              {performanceSummary.incorrect}
+            </span>
+          </div>
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center col-span-2 sm:col-span-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+              Unanswered
+            </span>
+            <span className="text-2xl font-black text-slate-700 mt-1 block">
+              {performanceSummary.unanswered}
+            </span>
+          </div>
+        </div>
 
-          {/* Recommendations disclaimer */}
-          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 text-[11px] text-slate-400 flex items-center gap-2">
-            <AlertCircle className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+        {/* Clean High-Contrast Response Distribution Bar */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+            <span>Response Distribution</span>
             <span>
-              These suggested exercises are illustrative guidance for cognitive enrichment and do not constitute validated psychological conclusions or academic prescriptions.
+              {performanceSummary.correct} Correct • {performanceSummary.incorrect} Incorrect •{' '}
+              {performanceSummary.unanswered} Unanswered
             </span>
           </div>
-        </CardContent>
-      </Card>
-
-      {/* =========================================================================
-          SECTION G: EXPANDED FULL REPORT SECTION (ACCORDION / MODAL CONTENT)
-          ========================================================================= */}
-      {showFullReport && (
-        <Card variant="default" className="border-purple-500/30 bg-slate-950/80 shadow-2xl p-6 space-y-6 animate-in slide-in-from-top-4 duration-200">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-            <div className="flex items-center space-x-2">
-              <span className="p-2 rounded-xl bg-purple-950 text-purple-300 border border-purple-500/30">
-                <GraduationCap className="w-5 h-5" />
-              </span>
-              <div>
-                <h3 className="text-lg font-bold text-white">Full Comprehensive Diagnostic Dossier</h3>
-                <p className="text-xs text-slate-400">
-                  Advanced psychometric norm mapping, career alignment indicators, and methodology documentation
-                </p>
-              </div>
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowFullReport(false)}
-            >
-              Close Dossier
-            </Button>
+          <div className="h-3 w-full rounded-full bg-slate-200 overflow-hidden flex">
+            <div
+              className="h-full bg-violet-700 transition-all duration-500"
+              style={{ width: `${correctPctBar}%` }}
+            />
+            <div
+              className="h-full bg-slate-400 transition-all duration-500"
+              style={{ width: `${incorrectPctBar}%` }}
+            />
           </div>
+        </div>
+      </div>
 
-          {/* Academic & University Stream Alignment */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h4 className="text-xs uppercase font-bold text-purple-400 tracking-wider flex items-center gap-1.5">
-                  <Compass className="w-4 h-4" />
-                  General Career & Academic Pathways for Exploration
-                </h4>
-                <p className="text-xs text-slate-400 mt-1">
-                  These domains represent general exploration suggestions to inspire learning and discovery. They are <strong>not</strong> conclusions or definitive suitability determinations established by the assessment.
-                </p>
-              </div>
-              <Badge variant="outline" size="sm">
-                Exploration Suggestions Only
-              </Badge>
-            </div>
+      {/* SECTION C: COGNITIVE DIMENSION BREAKDOWN */}
+      <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-5">
+        <div>
+          <h3 className="text-base font-extrabold text-indigo-950">
+            Cognitive Dimension Breakdown
+          </h3>
+          <p className="text-xs text-slate-500">
+            Deterministic percentage accuracy across evaluated cognitive domains
+          </p>
+        </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {resultsData.careerAlignments.map((ca, idx) => (
-                <div key={idx} className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Badge variant="primary" size="sm">
-                      {ca.explorationCategory}
-                    </Badge>
-                  </div>
-                  <h5 className="font-bold text-white text-xs sm:text-sm">
-                    {ca.domain}
-                  </h5>
-                  <div className="space-y-1 pt-1">
-                    <span className="text-[10px] uppercase text-slate-500 font-semibold block">Sample Pathways to Explore:</span>
-                    <ul className="text-xs text-slate-300 space-y-0.5">
-                      {ca.sampleRoles.map((role, rIdx) => (
-                        <li key={rIdx} className="flex items-center gap-1">
-                          <span className="w-1 h-1 rounded-full bg-purple-400" />
-                          {role}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <span className="text-[10px] text-slate-500 italic block pt-1 border-t border-slate-800/60">
-                    Exploratory domain suggestion — not an assessment conclusion.
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {dimensions.map((dim) => (
+            <div
+              key={dim.id}
+              className="p-4 rounded-2xl bg-slate-50/70 border border-slate-200 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-indigo-950">{dim.name}</span>
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 text-[10px] font-bold">
+                    {dim.level}
                   </span>
+                  <span className="text-sm font-extrabold text-violet-700">{dim.score}%</span>
                 </div>
+              </div>
+              <div className="h-2.5 w-full rounded-full bg-violet-100 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-violet-700 transition-all duration-500"
+                  style={{ width: `${Math.max(0, Math.min(100, dim.score))}%` }}
+                />
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">{dim.description}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* SECTION D & E: STRENGTHS & GROWTH AREAS */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <h3 className="text-base font-extrabold text-indigo-950">Top Strengths</h3>
+          </div>
+          <div className="space-y-3">
+            {strengths.map((s) => (
+              <div
+                key={s.id}
+                className="p-3.5 rounded-2xl bg-emerald-50/50 border border-emerald-200/70 space-y-1"
+              >
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">
+                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>{s.title}</span>
+                </div>
+                <p className="text-xs text-slate-600 pl-5">{s.context}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-violet-50 text-violet-700 flex items-center justify-center">
+              <TrendingUp className="w-4 h-4" />
+            </div>
+            <h3 className="text-base font-extrabold text-indigo-950">Growth Opportunities</h3>
+          </div>
+          <div className="space-y-3">
+            {areasForImprovement.map((a) => (
+              <div
+                key={a.id}
+                className="p-3.5 rounded-2xl bg-violet-50/50 border border-violet-200/70 space-y-1"
+              >
+                <div className="flex items-center gap-2 text-xs font-bold text-indigo-950">
+                  <Target className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+                  <span>{a.title}</span>
+                </div>
+                <p className="text-xs text-slate-600 pl-5">{a.action}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* SECTION F: RECOMMENDATIONS */}
+      <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-xl bg-violet-50 text-violet-700 flex items-center justify-center">
+            <BookOpen className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-base font-extrabold text-indigo-950">Recommended Focus Areas</h3>
+            <p className="text-xs text-slate-500">
+              Targeted practice habits to strengthen your baseline score
+            </p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {recommendations.map((rec) => (
+            <div
+              key={rec.id}
+              className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1"
+            >
+              <div className="text-xs font-bold text-indigo-950">{rec.activity}</div>
+              <p className="text-xs text-slate-600">{rec.description}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Bottom Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {onNavigateView && (
+            <button
+              type="button"
+              onClick={() => onNavigateView('dashboard')}
+              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span>Back to Dashboard</span>
+            </button>
+          )}
+          {import.meta.env.DEV && qaItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowDeveloperQa((prev) => !prev)}
+              className="px-4 py-2 rounded-xl border border-amber-200 bg-amber-50 text-xs font-semibold text-amber-800 hover:bg-amber-100 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{showDeveloperQa ? 'Hide Dev QA Review' : `Dev QA Review (${qaItems.length})`}</span>
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleOpen65PageReport}
+          className="px-5 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+        >
+          <FileText className="w-4 h-4" />
+          <span>View / Download 65-Page Report (PDF)</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* Dev-only QA Review Table */}
+      {import.meta.env.DEV && showDeveloperQa && qaItems.length > 0 && (
+        <div className="bg-white rounded-3xl border border-amber-200 p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold text-slate-900">
+              Development QA Item Review
+            </h3>
+            <div className="flex gap-1.5 text-xs">
+              {(['all', 'correct', 'incorrect', 'unanswered'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setQaFilter(f)}
+                  className={`px-2.5 py-1 rounded-lg font-semibold capitalize ${
+                    qaFilter === f
+                      ? 'bg-violet-700 text-white'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {f}
+                </button>
               ))}
             </div>
           </div>
-
-          {/* Psychometric Architecture & Future Calibration Note */}
-          <div className="p-4 rounded-2xl bg-slate-900/90 border border-slate-800 text-xs space-y-2 text-slate-300">
-            <span className="font-semibold text-white block flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              Methodology & Scoring Architecture Note (Demonstration Status)
-            </span>
-            <p className="leading-relaxed text-slate-400">
-              This demonstration report displays static unweighted mock scores for interface and user-experience evaluation.
-              Advanced psychometric models such as Item Response Theory (IRT), Computerized Adaptive Testing (CAT), and standardized normative population tables are future development considerations and are <strong>not</strong> currently implemented or active in this evaluation.
-              All displayed values are illustrative and do not reflect psychometric calibration or clinical analysis.
-            </p>
-          </div>
-        </Card>
-      )}
-
-      {/* =========================================================================
-          SECTION H: ACTION BUTTONS (RETAKE, DASHBOARD, VIEW REPORT)
-          ========================================================================= */}
-      <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4 border-t border-slate-800">
-        <Button
-          variant="primary"
-          size="lg"
-          leftIcon={<RotateCcw className="w-4 h-4" />}
-          onClick={onRetakeTest}
-          className="w-full sm:w-auto shadow-lg shadow-purple-900/40"
-        >
-          Retake Assessment
-        </Button>
-
-        {onNavigateView && (
-          <Button
-            variant="secondary"
-            size="lg"
-            rightIcon={<ArrowRight className="w-4 h-4" />}
-            onClick={() => onNavigateView('dashboard')}
-            className="w-full sm:w-auto"
-          >
-            Return to Dashboard
-          </Button>
-        )}
-
-        <Button
-          variant="outline"
-          size="lg"
-          leftIcon={<Award className="w-4 h-4" />}
-          onClick={() => setShowFullReport(!showFullReport)}
-          className="w-full sm:w-auto"
-        >
-          {showFullReport ? 'Collapse Full Report' : 'View Full Report'}
-        </Button>
-      </div>
-
-      {/* =========================================================================
-          OPTIONAL DISCRETE DEVELOPER QA REVIEW
-          "Ensure the engineering-only QA toggle is unavailable in production builds."
-          Visible ONLY in local development environments (import.meta.env.DEV).
-          ========================================================================= */}
-      {import.meta.env.DEV && reviewSummary?.items && reviewSummary.items.length > 0 && (
-        <div className="pt-8 border-t border-slate-800/60">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setShowDeveloperQa(!showDeveloperQa)}
-              className="text-xs text-slate-500 hover:text-slate-400 font-mono flex items-center gap-2 cursor-pointer transition-colors"
-            >
-              <FileQuestion className="w-3.5 h-3.5" />
-              <span>[Engineering Only] Toggle QA Question-by-Question DB Inspection ({reviewSummary.items.length} items)</span>
-              {showDeveloperQa ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-
-          {showDeveloperQa && (
-            <div className="mt-4 p-4 rounded-2xl bg-slate-950/80 border border-slate-800/80 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-800 text-xs">
-                <div>
-                  <span className="font-semibold text-amber-300 block">Developer QA Review Breakdown</span>
-                  <span className="text-[11px] text-slate-400">
-                    Live candidate responses evaluated against stored MongoDB answer keys and pedagogical rationales.
+          <div className="space-y-2.5 max-h-96 overflow-y-auto">
+            {filteredQaItems.map((item) => (
+              <div
+                key={item.questionId}
+                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs space-y-1"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono font-bold text-violet-700">{item.questionCode}</span>
+                  <span
+                    className={`font-bold ${
+                      item.isCorrect ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
+                  >
+                    {item.isCorrect ? 'Correct' : item.selectedOptionId ? 'Incorrect' : 'Unanswered'}
                   </span>
                 </div>
-                <div className="flex items-center space-x-1 bg-slate-900 p-1 rounded-lg border border-slate-800">
+                <p className="font-semibold text-slate-900">{item.promptText}</p>
+                <p className="text-slate-600">
+                  Selected: <strong>{item.selectedOptionId || 'None'}</strong> • Key:{' '}
+                  <strong>{item.correctOptionId}</strong>
+                </p>
+                <p className="text-slate-500">{item.explanation}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 65-PAGE DIAGNOSTIC REPORT MODAL */}
+      {reportModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-violet-200 shadow-2xl w-full max-w-2xl p-6 sm:p-7 space-y-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <span className="px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-800 text-[10px] font-bold uppercase tracking-wider">
+                  Universal Diagnostic Dossier
+                </span>
+                <h3 className="text-xl font-extrabold text-indigo-950">
+                  65-Page GeniusPie Diagnostic Report
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                aria-label="Close report modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {reportLoading ? (
+              <div className="py-12 flex flex-col items-center justify-center gap-3 text-slate-500">
+                <Loader2 className="w-6 h-6 animate-spin text-violet-700" />
+                <p className="text-xs font-semibold">
+                  Compiling your 65-page diagnostic dossier...
+                </p>
+              </div>
+            ) : reportError ? (
+              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-800">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{reportError}</span>
+              </div>
+            ) : diagnosticReport ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="p-3.5 rounded-2xl bg-violet-50 border border-violet-100 text-center">
+                    <span className="text-[10px] font-bold uppercase text-violet-700 block">
+                      Overall Score
+                    </span>
+                    <span className="text-xl font-black text-indigo-950">
+                      {diagnosticReport.assessment.overallPercentage}%
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                      Proficiency Tier
+                    </span>
+                    <span className="text-sm font-extrabold text-indigo-950 mt-1 block">
+                      {diagnosticReport.assessment.overallTier}
+                    </span>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-center">
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                      Page Count
+                    </span>
+                    <span className="text-xl font-black text-indigo-950">
+                      {diagnosticReport.pageCount} Pages
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-1.5">
+                    <div className="font-bold text-emerald-950 flex items-center gap-1.5">
+                      <Award className="w-4 h-4 text-emerald-600" />
+                      Top Strengths
+                    </div>
+                    <ul className="space-y-1 text-slate-700">
+                      {diagnosticReport.assessment.topStrengths.map((s, i) => (
+                        <li key={i}>• {s}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-violet-50/60 border border-violet-200 space-y-1.5">
+                    <div className="font-bold text-indigo-950 flex items-center gap-1.5">
+                      <Target className="w-4 h-4 text-violet-600" />
+                      Growth Areas
+                    </div>
+                    <ul className="space-y-1 text-slate-700">
+                      {diagnosticReport.assessment.growthAreas.map((g, i) => (
+                        <li key={i}>• {g}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() => setQaFilter('all')}
-                    className={`px-2 py-0.5 rounded text-[11px] ${qaFilter === 'all' ? 'bg-purple-600 text-white' : 'text-slate-400'}`}
+                    disabled={downloading}
+                    onClick={handleDownloadHtml}
+                    className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    All ({qaItems.length})
+                    <Download className="w-4 h-4" />
+                    <span>{downloading ? 'Downloading...' : 'Download Report (.html)'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setQaFilter('correct')}
-                    className={`px-2 py-0.5 rounded text-[11px] ${qaFilter === 'correct' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}
+                    disabled={printing}
+                    onClick={handlePrintPdf}
+                    className="px-5 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold inline-flex items-center gap-2 shadow-md shadow-violet-200 cursor-pointer"
                   >
-                    Correct ({reviewSummary.correctCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setQaFilter('incorrect')}
-                    className={`px-2 py-0.5 rounded text-[11px] ${qaFilter === 'incorrect' ? 'bg-rose-600 text-white' : 'text-slate-400'}`}
-                  >
-                    Incorrect ({reviewSummary.attemptedCount - reviewSummary.correctCount})
+                    <Printer className="w-4 h-4" />
+                    <span>{printing ? 'Preparing Print...' : 'Open & Print / Save as PDF'}</span>
                   </button>
                 </div>
               </div>
-
-              <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
-                {filteredQaItems.map((item) => (
-                  <div
-                    key={item.questionId}
-                    className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 text-xs space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-purple-300">{item.questionCode}</span>
-                      <Badge variant={item.isCorrect ? 'success' : 'danger'} size="sm">
-                        {item.isCorrect ? 'Correct' : 'Incorrect'}
-                      </Badge>
-                    </div>
-                    <p className="text-white font-medium">{item.title}</p>
-                    <p className="text-slate-400 text-[11px]">{item.promptText}</p>
-                    <div className="text-[11px] space-x-3 pt-1">
-                      <span className="text-slate-400">
-                        Selected: <strong className="text-white">{item.selectedOptionId || 'None'}</strong>
-                      </span>
-                      <span className="text-emerald-400">
-                        Correct: <strong className="font-mono">{item.correctOptionId}</strong>
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 italic pt-1 border-t border-slate-800">
-                      Rationale: {item.explanation}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+            ) : null}
+          </div>
         </div>
       )}
     </div>

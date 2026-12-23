@@ -31,6 +31,16 @@ export type SourceRegistryDTO = z.infer<typeof sourceRegistryDTOSchema>;
 export const INGESTION_TRIGGERS = ['SCHEDULED', 'MANUAL_ADMIN'] as const;
 export type IngestionTrigger = (typeof INGESTION_TRIGGERS)[number];
 
+export const connectorRunStatSchema = z.object({
+  source: z.string(),
+  fetchedCount: z.number().int().min(0),
+  stagedCount: z.number().int().min(0),
+  duplicatesSkipped: z.number().int().min(0),
+  errors: z.array(z.string()),
+  lastRunAt: z.string()
+});
+export type ConnectorRunStat = z.infer<typeof connectorRunStatSchema>;
+
 export const ingestionRunSummaryDTOSchema = z.object({
   jobId: z.string(),
   triggeredBy: z.enum(INGESTION_TRIGGERS),
@@ -40,6 +50,7 @@ export const ingestionRunSummaryDTOSchema = z.object({
   newStagingItems: z.number().int().min(0),
   expiredOpportunitiesClosed: z.number().int().min(0),
   brokenLinksFlagged: z.number().int().min(0),
-  errors: z.array(z.string())
+  errors: z.array(z.string()),
+  connectorStats: z.array(connectorRunStatSchema).optional()
 });
 export type IngestionRunSummaryDTO = z.infer<typeof ingestionRunSummaryDTOSchema>;
