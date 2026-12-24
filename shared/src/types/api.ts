@@ -14,9 +14,15 @@ export interface ApiResponse<T = unknown> {
   timestamp: string;
 }
 
+export interface ValidationErrorDetail {
+  field: string;
+  message: string;
+}
+
 export interface ApiErrorPayload {
   code: string;
   message: string;
+  details?: ValidationErrorDetail[];
   issues?: unknown[];
 }
 

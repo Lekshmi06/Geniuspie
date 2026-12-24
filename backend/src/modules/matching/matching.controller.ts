@@ -4,9 +4,12 @@ import type { OpportunityMatchResult, UniversityProgramDTO } from '@geniuspie/sh
 import { sendApiResponse } from '../questions/response.helper';
 import {
   Opportunity,
+  UniversityProgram,
   getStudentProfileWithResult,
-  resolveCandidateUserId
+  resolveCandidateUserId,
+  updateTrackerOpportunitySnapshot
 } from '../knowledge-graph';
+import { LiveGeminiClient } from '../ai-generation/gemini.client';
 import { MatchingService } from './matching.service';
 import {
   extractQueryTopicTokens,
@@ -294,6 +297,12 @@ export async function listAdmissionsProgramsHandler(req: Request, res: Response)
     const topicTokens = q ? extractQueryTopicTokens(q, effectiveCountries) : [];
     const statusFilter =
       typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : '';
+    const intakeFilter =
+      typeof req.query.intake === 'string' ? req.query.intake.trim().toLowerCase() : '';
+    const studyModeFilter =
+      typeof req.query.studyMode === 'string' ? req.query.studyMode.trim().toUpperCase() : '';
+    const sortMode =
+      typeof req.query.sort === 'string' ? req.query.sort.trim().toLowerCase() : 'relevance';
 
     let allCandidates: UniversityProgramDTO[] = [...dbDtos];
     let aiMode: 'gemini' | 'rule-fallback' = 'rule-fallback';
@@ -348,6 +357,16 @@ export async function listAdmissionsProgramsHandler(req: Request, res: Response)
       if (nriQuotaAvailable !== undefined && p.nriQuotaAvailable !== nriQuotaAvailable) {
         return false;
       }
+      if (
+        intakeFilter &&
+        !(p.intakeMonths || []).some((m) => m.toLowerCase().includes(intakeFilter))
+      ) {
+        return false;
+      }
+      if (studyModeFilter && studyModeFilter !== 'ALL') {
+        const mode = (p.studyMode || 'ON_CAMPUS').toUpperCase();
+        if (mode !== studyModeFilter) return false;
+      }
       return true;
     });
 
@@ -374,7 +393,30 @@ export async function listAdmissionsProgramsHandler(req: Request, res: Response)
       }
     }
 
-    scoredPrimary.sort((a, b) => (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0));
+    const sortPrograms = (arr: UniversityProgramDTO[]) => {
+      if (sortMode === 'tuition_asc') {
+        arr.sort((a, b) => (a.tuitionFee?.amount ?? 0) - (b.tuitionFee?.amount ?? 0));
+        return;
+      }
+      if (sortMode === 'tuition_desc') {
+        arr.sort((a, b) => (b.tuitionFee?.amount ?? 0) - (a.tuitionFee?.amount ?? 0));
+        return;
+      }
+      if (sortMode === 'deadline_asc') {
+        arr.sort((a, b) => {
+          const da = new Date(a.deadline || '').getTime();
+          const db = new Date(b.deadline || '').getTime();
+          const ta = Number.isNaN(da) ? Number.MAX_SAFE_INTEGER : da;
+          const tb = Number.isNaN(db) ? Number.MAX_SAFE_INTEGER : db;
+          if (ta !== tb) return ta - tb;
+          return (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0);
+        });
+        return;
+      }
+      arr.sort((a, b) => (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0));
+    };
+
+    sortPrograms(scoredPrimary);
     scoredClose.sort((a, b) => (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0));
 
     const primaryOrFallback =
@@ -438,6 +480,179 @@ export async function getOpportunityByIdHandler(
     sendApiResponse(res, 200, { opportunity: doc.toJSON() });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Failed to load opportunity details.';
+    sendApiResponse(res, 500, null, { code: 'INTERNAL_ERROR', message: msg });
+  }
+}
+
+export async function refreshLiveOpportunityHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const userId = resolveCandidateUserId(req);
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const provider = typeof req.body?.provider === 'string' ? req.body.provider.trim() : '';
+    const officialUrl =
+      typeof req.body?.officialUrl === 'string' ? req.body.officialUrl.trim() : '';
+
+    if (!title && !code) {
+      sendApiResponse(res, 400, null, {
+        code: 'BAD_REQUEST',
+        message: 'Scholarship code or title is required to refresh details.'
+      });
+      return;
+    }
+
+    const lastCheckedAt = new Date().toISOString();
+    const todayIso = lastCheckedAt.slice(0, 10);
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+
+    let deadline: string | null = null;
+    let amount: string | null = null;
+    let status: 'ACTIVE' | 'CLOSED' | 'UPCOMING' | null = null;
+    let verifiedSourceUrl: string | null =
+      officialUrl && officialUrl.startsWith('http') ? officialUrl : null;
+
+    if (apiKey && process.env.DISABLE_LIVE_GEMINI_WEB !== 'true') {
+      const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+      const client = new LiveGeminiClient(apiKey, modelName);
+      const prompt = [
+        `Current Date: ${todayIso}`,
+        `Verify the latest official details for scholarship: "${title || code}"${
+          provider ? ` by "${provider}"` : ''
+        }${officialUrl ? ` (Official URL: ${officialUrl})` : ''}.`,
+        `CRITICAL: Never guess or fabricate deadlines or amounts. If you cannot verify a field from the official source, set it to null. Any deadline before ${todayIso} must be returned as null unless the scholarship is CLOSED.`,
+        `Return ONLY valid JSON (no markdown fences):`,
+        `{ "deadline": "YYYY-MM-DD or null", "amount": "verified award/stipend string or null", "status": "ACTIVE|CLOSED|UPCOMING|null", "verifiedSourceUrl": "https://... or null" }`
+      ].join('\n');
+
+      const sysInstruction =
+        'Verify official scholarship status, deadline, and award amount. Return strictly valid JSON with null for any unverified field.';
+
+      let parsed: {
+        deadline?: string | null;
+        amount?: string | null;
+        status?: string | null;
+        verifiedSourceUrl?: string | null;
+      } = {};
+
+      try {
+        const grounded = await client.generateGroundedWebJson<typeof parsed>(
+          prompt,
+          sysInstruction
+        );
+        parsed = grounded.data ?? {};
+        if (!parsed.verifiedSourceUrl && grounded.groundingUrls?.[0]) {
+          verifiedSourceUrl = grounded.groundingUrls[0];
+        }
+      } catch {
+        try {
+          const raw = await client.generateBatch(prompt, sysInstruction);
+          const cleaned = raw
+            .replace(/^```json\s*/i, '')
+            .replace(/^```\s*/i, '')
+            .replace(/```\s*$/i, '')
+            .trim();
+          parsed = JSON.parse(cleaned) as typeof parsed;
+        } catch {
+          parsed = {};
+        }
+      }
+
+      if (typeof parsed.deadline === 'string' && parsed.deadline.trim()) {
+        const dl = parsed.deadline.trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(dl)) {
+          const dt = new Date(dl);
+          const todayStart = new Date();
+          todayStart.setUTCHours(0, 0, 0, 0);
+          deadline = !Number.isNaN(dt.getTime()) && dt.getTime() >= todayStart.getTime() ? dl : null;
+        } else {
+          deadline = dl;
+        }
+      }
+
+      if (typeof parsed.amount === 'string' && parsed.amount.trim()) {
+        amount = parsed.amount.trim();
+      }
+
+      if (parsed.status && ['ACTIVE', 'CLOSED', 'UPCOMING'].includes(parsed.status.toUpperCase())) {
+        status = parsed.status.toUpperCase() as 'ACTIVE' | 'CLOSED' | 'UPCOMING';
+      }
+
+      if (
+        typeof parsed.verifiedSourceUrl === 'string' &&
+        parsed.verifiedSourceUrl.startsWith('http')
+      ) {
+        verifiedSourceUrl = parsed.verifiedSourceUrl.trim();
+      }
+    }
+
+    if (code) {
+      await updateTrackerOpportunitySnapshot(userId, code, {
+        deadline,
+        amount,
+        status,
+        lastCheckedAt,
+        verifiedSourceUrl
+      }).catch(() => {});
+
+      await Opportunity.findOneAndUpdate(
+        { code: code.toUpperCase() },
+        {
+          $set: {
+            lastVerifiedAt: new Date(lastCheckedAt),
+            ...(deadline ? { deadline } : {}),
+            ...(status ? { status } : {}),
+            ...(verifiedSourceUrl ? { applicationUrl: verifiedSourceUrl, officialUrl: verifiedSourceUrl } : {})
+          }
+        }
+      ).catch(() => {});
+    }
+
+    sendApiResponse(res, 200, {
+      deadline,
+      amount,
+      status,
+      lastCheckedAt,
+      verifiedSourceUrl
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to refresh live opportunity.';
+    sendApiResponse(res, 500, null, { code: 'INTERNAL_ERROR', message: msg });
+  }
+}
+
+export async function getAdmissionProgramByIdHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const idOrCode = String(req.params.id || '').trim();
+    if (!idOrCode) {
+      sendApiResponse(res, 400, null, {
+        code: 'BAD_REQUEST',
+        message: 'Program ID or code is required.'
+      });
+      return;
+    }
+
+    const query = Types.ObjectId.isValid(idOrCode)
+      ? { $or: [{ _id: idOrCode }, { programCode: idOrCode.toUpperCase() }] }
+      : { programCode: idOrCode.toUpperCase() };
+
+    const doc = await UniversityProgram.findOne(query);
+    if (!doc) {
+      sendApiResponse(res, 404, null, {
+        code: 'PROGRAM_NOT_FOUND',
+        message: `University program "${idOrCode}" was not found.`
+      });
+      return;
+    }
+
+    sendApiResponse(res, 200, { program: doc.toJSON() });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to load university program details.';
     sendApiResponse(res, 500, null, { code: 'INTERNAL_ERROR', message: msg });
   }
 }

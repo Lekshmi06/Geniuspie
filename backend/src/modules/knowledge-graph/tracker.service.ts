@@ -171,8 +171,49 @@ export async function createOrGetTrackerItem(
   if (opportunityId) dedupQuery.opportunityId = opportunityId;
   if (programId) dedupQuery.programId = programId;
 
+  const nowIso = new Date().toISOString();
+  let opportunitySnapshot: Record<string, unknown> | undefined;
+  let programSnapshot: Record<string, unknown> | undefined;
+  if (itemType === 'SCHOLARSHIP' && input.opportunityData) {
+    const raw = input.opportunityData as Record<string, unknown>;
+    const benefits = (raw.benefits as Record<string, unknown> | undefined) ?? {};
+    opportunitySnapshot = {
+      ...raw,
+      code: raw.code || opportunityId,
+      title: raw.title,
+      provider: raw.provider,
+      amount: benefits.stipend || benefits.amountText || benefits.summary,
+      deadline: (raw.timeline as Record<string, unknown> | undefined)?.deadline || raw.deadline,
+      officialUrl: raw.officialUrl || raw.applicationUrl,
+      summary: benefits.summary,
+      eligibility: raw.eligibility,
+      country: raw.country,
+      savedAt: nowIso,
+      lastCheckedAt: nowIso
+    };
+  }
+  if (itemType === 'ADMISSION' && input.programData) {
+    const raw = input.programData as Record<string, unknown>;
+    programSnapshot = {
+      ...raw,
+      programCode: raw.programCode || programId,
+      savedAt: nowIso,
+      lastCheckedAt: nowIso
+    };
+  }
+
   const existing = await ApplicationTracker.findOne(dedupQuery);
   if (existing) {
+    let dirty = false;
+    if (opportunitySnapshot && !existing.opportunitySnapshot) {
+      existing.opportunitySnapshot = opportunitySnapshot;
+      dirty = true;
+    }
+    if (programSnapshot && !existing.programSnapshot) {
+      existing.programSnapshot = programSnapshot;
+      dirty = true;
+    }
+    if (dirty) await existing.save();
     return existing;
   }
 
@@ -183,10 +224,12 @@ export async function createOrGetTrackerItem(
     programId,
     status,
     notes,
+    opportunitySnapshot,
+    programSnapshot,
     history: [
       {
         status,
-        changedAt: new Date().toISOString(),
+        changedAt: nowIso,
         note:
           itemType === 'ADMISSION'
             ? 'Added University Program to Application Tracker'
@@ -194,6 +237,47 @@ export async function createOrGetTrackerItem(
       }
     ]
   });
+}
+
+export async function updateTrackerOpportunitySnapshot(
+  userId: string,
+  opportunityCode: string,
+  patch: {
+    deadline?: string | null;
+    amount?: string | null;
+    status?: string | null;
+    lastCheckedAt: string;
+    verifiedSourceUrl?: string | null;
+  }
+): Promise<void> {
+  const existing = await ApplicationTracker.findOne({
+    userId,
+    itemType: 'SCHOLARSHIP',
+    opportunityId: { $in: [opportunityCode, opportunityCode.toUpperCase()] }
+  });
+  if (!existing) return;
+
+  const currentSnap = (existing.opportunitySnapshot ?? {}) as Record<string, unknown>;
+  const currentBenefits = (currentSnap.benefits as Record<string, unknown> | undefined) ?? {};
+  const nextSnapshot: Record<string, unknown> = {
+    ...currentSnap,
+    lastCheckedAt: patch.lastCheckedAt,
+    ...(patch.deadline !== undefined && patch.deadline !== null
+      ? { deadline: patch.deadline }
+      : {}),
+    ...(patch.status !== undefined && patch.status !== null ? { status: patch.status } : {}),
+    ...(patch.verifiedSourceUrl
+      ? { officialUrl: patch.verifiedSourceUrl, applicationUrl: patch.verifiedSourceUrl }
+      : {}),
+    ...(patch.amount !== undefined && patch.amount !== null
+      ? {
+          amount: patch.amount,
+          benefits: { ...currentBenefits, amountText: patch.amount }
+        }
+      : {})
+  };
+  existing.opportunitySnapshot = nextSnapshot;
+  await existing.save();
 }
 
 async function findOpportunityByIdentifier(opportunityId: string) {

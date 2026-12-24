@@ -1,0 +1,111 @@
+import assert from 'assert';
+import http from 'http';
+import { registerSchema } from '@geniuspie/shared';
+import { createApp } from '../src/app';
+import { formatZodError } from '../src/modules/questions/response.helper';
+
+process.env.NODE_ENV = 'test';
+
+async function postJson(baseUrl: string, path: string, body: unknown) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const json = (await res.json()) as {
+    success: boolean;
+    data: unknown;
+    error?: { code?: string; message?: string; details?: Array<{ field: string; message: string }> };
+  };
+  return { status: res.status, body: json };
+}
+
+async function run() {
+  console.log('--- [GeniusPie Zod Validation Error Unit Tests] ---\n');
+
+  // 1. Direct formatZodError test for fullName: null
+  const direct = registerSchema.safeParse({
+    fullName: null,
+    email: 'valid@example.com',
+    mobileNumber: '+919876543210',
+    password: 'Password123'
+  });
+  assert.strictEqual(direct.success, false);
+  if (!direct.success) {
+    const formatted = formatZodError(direct.error);
+    assert.ok(
+      formatted.message.startsWith('fullName:'),
+      `Expected message to start with "fullName:", got "${formatted.message}"`
+    );
+    assert.strictEqual(formatted.details[0]?.field, 'fullName');
+  }
+  console.log('  [PASS] formatZodError prefixes exact field path on fullName: null');
+
+  const server = http.createServer(createApp());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    // 2. POST /api/v1/auth/register with fullName: null
+    const resNull = await postJson(baseUrl, '/api/v1/auth/register', {
+      fullName: null,
+      email: 'alex@example.com',
+      mobileNumber: '+919876543210',
+      password: 'Password123'
+    });
+    assert.strictEqual(resNull.status, 400);
+    assert.strictEqual(resNull.body.success, false);
+    assert.strictEqual(resNull.body.error?.code, 'VALIDATION_ERROR');
+    assert.ok(
+      String(resNull.body.error?.message).includes('fullName:'),
+      `Expected error.message to include "fullName:", got "${resNull.body.error?.message}"`
+    );
+    assert.ok(
+      Array.isArray(resNull.body.error?.details) &&
+        resNull.body.error.details.some((d) => d.field === 'fullName'),
+      'Expected error.details to contain field "fullName"'
+    );
+    console.log('  [PASS] POST /api/v1/auth/register returns field-prefixed error for fullName: null');
+
+    // 3. POST /api/v1/auth/register with missing fields
+    const resMissing = await postJson(baseUrl, '/api/v1/auth/register', {});
+    assert.strictEqual(resMissing.status, 400);
+    assert.strictEqual(resMissing.body.error?.code, 'VALIDATION_ERROR');
+    assert.ok(
+      String(resMissing.body.error?.message).includes('fullName:'),
+      `Expected missing fields message to include "fullName:", got "${resMissing.body.error?.message}"`
+    );
+    assert.ok(
+      Array.isArray(resMissing.body.error?.details) && resMissing.body.error.details.length >= 3,
+      'Expected multiple field details for empty register body'
+    );
+    console.log('  [PASS] POST /api/v1/auth/register returns multi-field summary & details for empty body');
+
+    // 4. POST /api/v1/auth/login with missing identifier & password: null
+    const resLogin = await postJson(baseUrl, '/api/v1/auth/login', {
+      identifier: '',
+      password: null
+    });
+    assert.strictEqual(resLogin.status, 400);
+    assert.strictEqual(resLogin.body.error?.code, 'VALIDATION_ERROR');
+    assert.ok(
+      String(resLogin.body.error?.message).includes('identifier:') &&
+        String(resLogin.body.error?.message).includes('password:'),
+      `Expected login error message to include identifier and password, got "${resLogin.body.error?.message}"`
+    );
+    console.log('  [PASS] POST /api/v1/auth/login returns field-prefixed error for invalid fields');
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve()))
+    );
+  }
+
+  console.log('\n=== All validation error unit tests passed ===\n');
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -15,7 +15,10 @@ function handleAuthError(res: Response, err: unknown, fallbackMessage: string): 
   if (err instanceof AuthServiceError) {
     sendApiResponse(res, err.statusCode, null, {
       code: err.code,
-      message: err.message
+      message: err.message,
+      ...(Array.isArray(err.details) && err.details.length > 0
+        ? { details: err.details }
+        : {})
     });
     return;
   }

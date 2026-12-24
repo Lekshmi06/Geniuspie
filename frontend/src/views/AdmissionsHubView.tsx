@@ -10,12 +10,16 @@ interface AdmissionsHubViewProps {
   onNavigate: (view: NavItemKey) => void;
   initialSearch?: string;
   onSelectProgram?: (program: UniversityProgramDTO) => void;
+  onSelectProgramCode?: (code: string, snapshot?: UniversityProgramDTO | null) => void;
+  onCheckScholarships?: (country?: string, degreeLevel?: string) => void;
 }
 
 export const AdmissionsHubView: React.FC<AdmissionsHubViewProps> = ({
   onNavigate,
   initialSearch,
-  onSelectProgram
+  onSelectProgram,
+  onSelectProgramCode,
+  onCheckScholarships
 }) => {
   const [counselorSync, setCounselorSync] = useState<{
     syncId: number;
@@ -93,6 +97,7 @@ export const AdmissionsHubView: React.FC<AdmissionsHubViewProps> = ({
           initialSearch={initialSearch}
           externalSync={counselorSync}
           onSelectProgram={onSelectProgram}
+          onCheckScholarships={onCheckScholarships}
         />
       </section>
 
@@ -103,6 +108,7 @@ export const AdmissionsHubView: React.FC<AdmissionsHubViewProps> = ({
           initialFilter="ADMISSION"
           onNavigate={onNavigate}
           onOpenFullTracker={() => onNavigate('admissions-tracker')}
+          onSelectProgramCode={onSelectProgramCode}
         />
       </section>
     </div>

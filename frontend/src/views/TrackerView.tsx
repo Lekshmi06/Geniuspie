@@ -1,5 +1,10 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import type { ApplicationTrackerDTO, TrackerStatus } from '@geniuspie/shared';
+import type {
+  ApplicationTrackerDTO,
+  OpportunityDTO,
+  TrackerStatus,
+  UniversityProgramDTO
+} from '@geniuspie/shared';
 import { AlertTriangle, RefreshCw, ArrowRight, Plane } from 'lucide-react';
 import {
   getTrackerItems,
@@ -14,7 +19,8 @@ interface TrackerViewProps {
   initialFilter?: 'ALL' | 'SCHOLARSHIP' | 'ADMISSION';
   compact?: boolean;
   onOpenFullTracker?: () => void;
-  onSelectScholarshipCode?: (code: string) => void;
+  onSelectScholarshipCode?: (code: string, snapshot?: OpportunityDTO | null) => void;
+  onSelectProgramCode?: (code: string, snapshot?: UniversityProgramDTO | null) => void;
 }
 
 const COLUMNS: Array<{
@@ -67,7 +73,8 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
   initialFilter = 'ALL',
   compact = false,
   onOpenFullTracker,
-  onSelectScholarshipCode
+  onSelectScholarshipCode,
+  onSelectProgramCode
 }) => {
   const [items, setItems] = useState<ApplicationTrackerDTO[]>([]);
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'SCHOLARSHIP' | 'ADMISSION'>(initialFilter);
@@ -256,10 +263,37 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
                       {item.itemType === 'SCHOLARSHIP' && item.opportunityId && onSelectScholarshipCode ? (
                         <button
                           type="button"
-                          onClick={() => onSelectScholarshipCode(item.opportunityId!)}
-                          className="text-left text-sm font-bold text-indigo-950 hover:text-violet-700 hover:underline break-all cursor-pointer"
+                          onClick={() =>
+                            onSelectScholarshipCode(
+                              item.opportunityId!,
+                              (item.opportunitySnapshot as unknown as OpportunityDTO) ?? null
+                            )
+                          }
+                          className="text-left text-sm font-bold text-indigo-950 hover:text-violet-700 hover:underline break-words cursor-pointer"
                         >
-                          {item.opportunityId}
+                          {String(
+                            (item.opportunitySnapshot as Record<string, unknown> | undefined)
+                              ?.title || item.opportunityId
+                          )}
+                        </button>
+                      ) : item.itemType === 'ADMISSION' && item.programId && onSelectProgramCode ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSelectProgramCode(
+                              item.programId!,
+                              (item.programSnapshot as unknown as UniversityProgramDTO) ?? null
+                            )
+                          }
+                          className="text-left text-sm font-bold text-indigo-950 hover:text-violet-700 hover:underline break-words cursor-pointer"
+                        >
+                          {String(
+                            (item.programSnapshot as Record<string, unknown> | undefined)
+                              ?.programName ||
+                              (item.programSnapshot as Record<string, unknown> | undefined)
+                                ?.universityName ||
+                              item.programId
+                          )}
                         </button>
                       ) : (
                         <p className="text-sm font-bold text-slate-900 break-all">

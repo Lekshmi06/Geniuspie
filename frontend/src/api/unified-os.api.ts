@@ -286,12 +286,33 @@ export async function getOpportunityById(
   );
 }
 
+export interface RefreshLiveOpportunityResponse {
+  deadline: string | null;
+  amount: string | null;
+  status: 'ACTIVE' | 'CLOSED' | 'UPCOMING' | null;
+  lastCheckedAt: string;
+  verifiedSourceUrl: string | null;
+}
+
+export async function refreshLiveOpportunity(payload: {
+  code: string;
+  title: string;
+  provider?: string;
+  officialUrl?: string;
+}): Promise<RefreshLiveOpportunityResponse> {
+  return apiRequest<RefreshLiveOpportunityResponse>('/opportunities/live/refresh', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
 export interface UniversityProgramsResponse {
   count: number;
   totalCount?: number;
   page?: number;
   hasMore?: boolean;
   programs: UniversityProgramDTO[];
+  closeMatches?: UniversityProgramDTO[];
   aiMode?: 'gemini' | 'rule-fallback';
   aiFallbackReason?: string | null;
 }
@@ -302,6 +323,9 @@ export async function getUniversityPrograms(filters?: {
   degreeLevel?: string;
   nriOnly?: boolean;
   nriQuotaAvailable?: boolean;
+  intake?: string;
+  studyMode?: string;
+  sort?: 'relevance' | 'tuition_asc' | 'tuition_desc' | 'deadline_asc';
   page?: number;
   limit?: number;
   live?: boolean;
@@ -314,6 +338,9 @@ export async function getUniversityPrograms(filters?: {
   if (nriFlag !== undefined) {
     params.set('nriQuotaAvailable', String(nriFlag));
   }
+  if (filters?.intake) params.set('intake', filters.intake);
+  if (filters?.studyMode) params.set('studyMode', filters.studyMode);
+  if (filters?.sort) params.set('sort', filters.sort);
   if (filters?.page) params.set('page', String(filters.page));
   if (filters?.limit) params.set('limit', String(filters.limit));
   if (filters?.live) params.set('live', 'true');
@@ -322,6 +349,14 @@ export async function getUniversityPrograms(filters?: {
 }
 
 export const fetchAdmissionsPrograms = getUniversityPrograms;
+
+export async function getAdmissionProgramById(
+  idOrCode: string
+): Promise<{ program: UniversityProgramDTO }> {
+  return apiRequest<{ program: UniversityProgramDTO }>(
+    `/admissions/programs/${encodeURIComponent(idOrCode)}`
+  );
+}
 
 export async function sendScholarshipChat(
   payload: ScholarshipChatInput

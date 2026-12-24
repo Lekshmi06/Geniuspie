@@ -16,7 +16,7 @@ interface ScholarshipsHubViewProps {
   onEligibleCountChange?: (count: number) => void;
   onPrepForScholarship?: (examTag: string) => void;
   onSelectScholarship?: (opportunity: OpportunityDTO) => void;
-  onSelectScholarshipCode?: (code: string) => void;
+  onSelectScholarshipCode?: (code: string, snapshot?: OpportunityDTO | null) => void;
   initialSearch?: string;
 }
 

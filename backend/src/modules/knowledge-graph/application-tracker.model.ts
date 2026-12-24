@@ -15,6 +15,8 @@ export interface IApplicationTrackerDocument extends Document {
   programId?: string;
   status: TrackerStatus;
   notes?: string;
+  opportunitySnapshot?: Record<string, unknown>;
+  programSnapshot?: Record<string, unknown>;
   history: TrackerHistoryItem[];
   createdAt: Date;
   updatedAt: Date;
@@ -47,6 +49,8 @@ const applicationTrackerSchema = new Schema<IApplicationTrackerDocument>(
       index: true
     },
     notes: { type: String, trim: true },
+    opportunitySnapshot: { type: Schema.Types.Mixed, required: false },
+    programSnapshot: { type: Schema.Types.Mixed, required: false },
     history: { type: [trackerHistorySubSchema], default: [] }
   },
   {

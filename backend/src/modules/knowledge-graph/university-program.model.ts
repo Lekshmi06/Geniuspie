@@ -30,6 +30,15 @@ export interface IUniversityProgramDocument extends Document {
     currency: string;
     period: 'per_year' | 'per_semester' | 'total';
   };
+  duration?: string | null;
+  studyMode?: 'ON_CAMPUS' | 'HYBRID' | 'ONLINE' | null;
+  languageOfInstruction?: string | null;
+  applicationFee?: { amount: number; currency: string } | null;
+  qsRanking?: number | string | null;
+  acceptanceRate?: string | null;
+  estimatedLivingCost?: { amount: number; currency: string; period: string } | null;
+  postStudyWorkVisa?: string | null;
+  scholarshipsAvailable?: boolean;
   applicationUrl?: string;
   officialUrl?: string;
   sourcePortalName?: string;
@@ -83,6 +92,19 @@ const universityProgramSchema = new Schema<IUniversityProgramDocument>(
         default: 'per_year'
       }
     },
+    duration: { type: String, trim: true, default: null },
+    studyMode: {
+      type: String,
+      enum: ['ON_CAMPUS', 'HYBRID', 'ONLINE'],
+      default: null
+    },
+    languageOfInstruction: { type: String, trim: true, default: null },
+    applicationFee: { type: Schema.Types.Mixed, default: null },
+    qsRanking: { type: Schema.Types.Mixed, default: null },
+    acceptanceRate: { type: String, trim: true, default: null },
+    estimatedLivingCost: { type: Schema.Types.Mixed, default: null },
+    postStudyWorkVisa: { type: String, trim: true, default: null },
+    scholarshipsAvailable: { type: Boolean, default: false },
     applicationUrl: { type: String, trim: true },
     officialUrl: { type: String, trim: true },
     sourcePortalName: { type: String, trim: true },

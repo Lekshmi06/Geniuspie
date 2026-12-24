@@ -179,6 +179,10 @@ export const tuitionFeeSchema = z.object({
   period: z.enum(['per_year', 'per_semester', 'total']).default('per_year')
 });
 
+export const STUDY_MODES = ['ON_CAMPUS', 'HYBRID', 'ONLINE'] as const;
+export type StudyMode = (typeof STUDY_MODES)[number];
+export const studyModeSchema = z.enum(STUDY_MODES);
+
 export const createUniversityProgramSchema = z.object({
   schemaVersion: z.number().int().min(1).default(1),
   programCode: z.string().trim().min(2).max(80),
@@ -194,6 +198,28 @@ export const createUniversityProgramSchema = z.object({
   nriQuotaAvailable: z.boolean().default(false),
   intakeMonths: z.array(z.string()).default([]),
   tuitionFee: tuitionFeeSchema,
+  duration: z.string().trim().nullable().optional(),
+  studyMode: studyModeSchema.nullable().optional(),
+  languageOfInstruction: z.string().trim().nullable().optional(),
+  applicationFee: z
+    .object({
+      amount: z.number().min(0),
+      currency: z.string().min(1)
+    })
+    .nullable()
+    .optional(),
+  qsRanking: z.union([z.number(), z.string()]).nullable().optional(),
+  acceptanceRate: z.string().trim().nullable().optional(),
+  estimatedLivingCost: z
+    .object({
+      amount: z.number().min(0),
+      currency: z.string().min(1),
+      period: z.string().min(1)
+    })
+    .nullable()
+    .optional(),
+  postStudyWorkVisa: z.string().trim().nullable().optional(),
+  scholarshipsAvailable: z.boolean().optional(),
   applicationUrl: z.string().trim().optional(),
   officialUrl: z.string().trim().optional(),
   sourcePortalName: z.string().trim().optional(),
@@ -316,7 +342,9 @@ export const createApplicationTrackerSchema = z
     opportunityId: z.string().trim().optional(),
     programId: z.string().trim().optional(),
     status: trackerStatusSchema.default('SAVED'),
-    notes: z.string().optional()
+    notes: z.string().optional(),
+    opportunitySnapshot: z.record(z.string(), z.unknown()).optional(),
+    programSnapshot: z.record(z.string(), z.unknown()).optional()
   })
   .refine((data) => Boolean(data.opportunityId || data.programId), {
     message: 'Either opportunityId or programId is required'
@@ -331,6 +359,8 @@ export const applicationTrackerDTOSchema = z.object({
   programId: z.string().optional(),
   status: trackerStatusSchema,
   notes: z.string().optional(),
+  opportunitySnapshot: z.record(z.string(), z.unknown()).optional(),
+  programSnapshot: z.record(z.string(), z.unknown()).optional(),
   history: z.array(trackerHistoryItemSchema),
   createdAt: z.string(),
   updatedAt: z.string()

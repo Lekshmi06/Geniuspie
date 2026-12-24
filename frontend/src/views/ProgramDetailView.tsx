@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { UniversityProgramDTO } from '@geniuspie/shared';
 import {
   ArrowLeft,
+  Award,
   BookmarkPlus,
   Bot,
   Calendar,
@@ -14,15 +15,18 @@ import {
   Globe,
   GraduationCap,
   Landmark,
+  Loader2,
   ShieldCheck,
   Square
 } from 'lucide-react';
-import { addToTracker } from '../api/unified-os.api';
+import { addToTracker, getAdmissionProgramById } from '../api/unified-os.api';
 
 interface ProgramDetailViewProps {
-  program: UniversityProgramDTO;
+  programIdOrCode: string;
+  initialProgram?: UniversityProgramDTO | null;
   onBack: () => void;
   onAskAiCounselor: (program: UniversityProgramDTO) => void;
+  onViewScholarships?: (country?: string, degreeLevel?: string) => void;
 }
 
 const DEFAULT_ADMISSION_DOCS = [
@@ -34,21 +38,59 @@ const DEFAULT_ADMISSION_DOCS = [
 ];
 
 export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
-  program,
+  programIdOrCode,
+  initialProgram = null,
   onBack,
-  onAskAiCounselor
+  onAskAiCounselor,
+  onViewScholarships
 }) => {
+  const [program, setProgram] = useState<UniversityProgramDTO | null>(initialProgram);
+  const [loading, setLoading] = useState<boolean>(!initialProgram);
   const [savingTracker, setSavingTracker] = useState<boolean>(false);
   const [savedToTracker, setSavedToTracker] = useState<boolean>(false);
   const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
 
-  const portalUrl = program.officialUrl || program.applicationUrl;
-  const locationLabel = program.state
-    ? `${program.state}, ${program.country}`
-    : program.country;
+  useEffect(() => {
+    let active = true;
+    if (!programIdOrCode) return;
+
+    const isUnsavedLive =
+      programIdOrCode.toUpperCase().startsWith('LIVE-') ||
+      Boolean(initialProgram?.programCode?.toUpperCase().startsWith('LIVE-'));
+
+    if (isUnsavedLive && initialProgram) {
+      setProgram(initialProgram);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
+    if (!initialProgram) setLoading(true);
+    setError(null);
+
+    getAdmissionProgramById(programIdOrCode)
+      .then((res) => {
+        if (active) setProgram(res.program);
+      })
+      .catch((err) => {
+        if (active && !initialProgram) {
+          setError(
+            err instanceof Error ? err.message : 'Unable to load university program details.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [programIdOrCode, initialProgram]);
 
   const docsChecklist = useMemo(() => {
+    if (!program) return DEFAULT_ADMISSION_DOCS;
     if (program.documentRequirements && program.documentRequirements.length > 0) {
       return program.documentRequirements;
     }
@@ -63,7 +105,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
       ];
     }
     return DEFAULT_ADMISSION_DOCS;
-  }, [program.documentRequirements, program.nriQuotaAvailable]);
+  }, [program]);
 
   const completedDocsCount = useMemo(
     () => docsChecklist.filter((d) => checkedDocs[d.documentName]).length,
@@ -71,6 +113,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
   );
 
   const handleSaveToTracker = async () => {
+    if (!program) return;
     setSavingTracker(true);
     setError(null);
     try {
@@ -82,20 +125,58 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
       });
       setSavedToTracker(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save program to tracker.');
+      setError(err instanceof Error ? err.message : 'Unable to shortlist program.');
     } finally {
       setSavingTracker(false);
     }
   };
 
+  if (loading) {
+    return (
+      <div className="max-w-5xl mx-auto bg-white rounded-3xl border border-slate-200 p-12 flex flex-col items-center justify-center gap-3 text-slate-500">
+        <Loader2 className="w-6 h-6 animate-spin text-violet-700" />
+        <p className="text-sm font-medium">Loading verified program details...</p>
+      </div>
+    );
+  }
+
+  if (error || !program) {
+    return (
+      <div className="max-w-3xl mx-auto bg-white rounded-3xl border border-slate-200 p-10 text-center space-y-4">
+        <p className="text-sm font-bold text-rose-700">{error || 'Program record not found.'}</p>
+        <button
+          type="button"
+          onClick={onBack}
+          className="px-4 py-2 rounded-xl bg-violet-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Back to Admissions</span>
+        </button>
+      </div>
+    );
+  }
+
+  const portalUrl = program.officialUrl || program.applicationUrl;
+  const locationLabel = program.state ? `${program.state}, ${program.country}` : program.country;
+  const tuitionText =
+    program.tuitionFee.amount === 0
+      ? 'Public / No Tuition'
+      : `${program.tuitionFee.currency} ${program.tuitionFee.amount.toLocaleString()} / ${program.tuitionFee.period.replace('per_', '')}`;
+  const livingCostText = program.estimatedLivingCost
+    ? `${program.estimatedLivingCost.currency} ${program.estimatedLivingCost.amount.toLocaleString()} / ${program.estimatedLivingCost.period}`
+    : 'Check country cost-of-living guide';
+  const appFeeText = program.applicationFee
+    ? `${program.applicationFee.currency} ${program.applicationFee.amount.toLocaleString()}`
+    : 'Check official university portal';
+
   return (
-    <div className="max-w-5xl mx-auto space-y-6 pb-10">
+    <div className="max-w-6xl mx-auto space-y-6 pb-12">
       {/* Top Back Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-sm font-semibold text-slate-700 cursor-pointer transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-200 hover:border-violet-300 text-xs font-bold text-slate-700 hover:text-violet-700 cursor-pointer transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Back to Admissions</span>
@@ -104,37 +185,27 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
         <div className="flex items-center gap-2 text-xs text-slate-500">
           <ShieldCheck className="w-4 h-4 text-violet-700" />
           <span>
-            Source: <strong className="text-slate-700">{program.sourcePortalName || program.source}</strong>
+            Source:{' '}
+            <strong className="text-slate-700">{program.sourcePortalName || program.source}</strong>
           </span>
         </div>
       </div>
 
-      {error && (
-        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-          {error}
-        </div>
-      )}
-
       {/* Hero Overview Card */}
-      <div className="bg-white rounded-2xl border border-violet-200/80 shadow-xs overflow-hidden">
-        <div className="bg-gradient-to-r from-violet-50 via-white to-indigo-50/70 p-6 sm:p-8 border-b border-violet-100">
+      <div className="bg-white rounded-3xl border border-violet-200/80 shadow-xs overflow-hidden">
+        <div className="bg-gradient-to-br from-violet-50/80 via-white to-indigo-50/50 p-6 sm:p-8">
           <div className="flex flex-wrap items-center gap-2 mb-3">
-            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800">
+            <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-violet-100 text-violet-800">
               {program.degreeLevel}
             </span>
+            {program.qsRanking != null && (
+              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
+                QS Ranking #{program.qsRanking}
+              </span>
+            )}
             {program.nriQuotaAvailable && (
               <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
                 NRI Quota Available
-              </span>
-            )}
-            {program.source === 'LIVE_WEB_GROUNDED' && (
-              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                Live Web Verified
-              </span>
-            )}
-            {program.source === 'GEMINI_LIVE_KNOWLEDGE' && (
-              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                Live Gemini AI
               </span>
             )}
             <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 inline-flex items-center gap-1">
@@ -150,97 +221,63 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
             <Landmark className="w-4 h-4 shrink-0" />
             <span>{program.universityName}</span>
           </p>
-
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            {portalUrl && (
-              <a
-                href={portalUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="px-5 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-sm font-semibold inline-flex items-center gap-2 shadow-xs transition-colors"
-              >
-                <span>Apply on Official Portal</span>
-                <ExternalLink className="w-4 h-4" />
-              </a>
-            )}
-            <button
-              type="button"
-              onClick={handleSaveToTracker}
-              disabled={savingTracker || savedToTracker}
-              className={`px-4 py-2.5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 border transition-colors cursor-pointer ${
-                savedToTracker
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                  : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
-              }`}
-            >
-              {savedToTracker ? <Check className="w-4 h-4" /> : <BookmarkPlus className="w-4 h-4" />}
-              <span>{savedToTracker ? 'Saved to Admissions Tracker' : 'Save to Tracker'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onAskAiCounselor(program)}
-              className="px-4 py-2.5 rounded-xl bg-violet-50 hover:bg-violet-100 text-violet-800 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
-            >
-              <Bot className="w-4 h-4" />
-              <span>Ask AI Counselor</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Key Snapshot Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 bg-white">
-          <div className="p-4 sm:p-5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Tuition Fee
-            </span>
-            <span className="mt-1 text-base font-extrabold text-slate-900 block">
-              {program.tuitionFee.amount === 0
-                ? 'Public / No Tuition'
-                : `${program.tuitionFee.currency} ${program.tuitionFee.amount.toLocaleString()}`}
-            </span>
-            <span className="text-xs text-slate-500">
-              {program.tuitionFee.period.replace('per_', 'per ')}
-            </span>
-          </div>
-          <div className="p-4 sm:p-5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Intakes
-            </span>
-            <span className="mt-1 text-base font-extrabold text-slate-900 block">
-              {program.intakeMonths.length > 0 ? program.intakeMonths.join(', ') : 'Annual'}
-            </span>
-            <span className="text-xs text-slate-500">Admission cycles</span>
-          </div>
-          <div className="p-4 sm:p-5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Application Deadline
-            </span>
-            <span className="mt-1 text-base font-extrabold text-slate-900 block">
-              {program.deadline || 'Rolling / Check Portal'}
-            </span>
-            <span className="text-xs text-slate-500">Verify intake cut-off</span>
-          </div>
-          <div className="p-4 sm:p-5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Program Code
-            </span>
-            <span className="mt-1 text-sm font-bold text-slate-800 block break-all">
-              {program.programCode}
-            </span>
-            <span className="text-xs text-slate-500">Status: {program.status}</span>
-          </div>
         </div>
       </div>
 
-      {/* Main Content Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Columns: Eligibility & Exams */}
+      {/* Main 2-Column Layout with Sticky Right Action Panel */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         <div className="lg:col-span-2 space-y-6">
-          {/* Eligibility Criteria */}
-          <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+          {/* upGrad Abroad-style Program Summary Table */}
+          <section className="bg-white rounded-3xl border border-violet-200/80 shadow-xs overflow-hidden">
+            <div className="px-6 py-4 bg-violet-50/70 border-b border-violet-100 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <GraduationCap className="w-4 h-4 text-violet-700" />
+                <h2 className="text-base font-extrabold text-indigo-950">Program Summary Table</h2>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-500">
+                Verify latest fees/deadlines on official portal
+              </span>
+            </div>
+            <div className="divide-y divide-slate-100 text-xs sm:text-sm">
+              {[
+                {
+                  label: 'Duration',
+                  value: program.duration || (program.degreeLevel === 'UG' ? '3–4 Years' : '1–2 Years')
+                },
+                { label: 'Tuition Fee', value: tuitionText },
+                { label: 'Est. Living Cost', value: livingCostText },
+                { label: 'Application Fee', value: appFeeText },
+                {
+                  label: 'Intake Cycles',
+                  value: program.intakeMonths.length > 0 ? program.intakeMonths.join(', ') : 'Annual'
+                },
+                {
+                  label: 'Language of Instruction',
+                  value: program.languageOfInstruction || 'English'
+                },
+                {
+                  label: 'Post-Study Work Visa',
+                  value: program.postStudyWorkVisa || 'Check destination immigration portal'
+                }
+              ].map((row) => (
+                <div
+                  key={row.label}
+                  className="grid grid-cols-1 sm:grid-cols-3 px-6 py-3 gap-1 sm:gap-4"
+                >
+                  <span className="font-bold text-slate-500">{row.label}</span>
+                  <span className="sm:col-span-2 font-semibold text-indigo-950">{row.value}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Eligibility & Academic Fit */}
+          <section className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
             <div className="flex items-center gap-2">
-              <GraduationCap className="w-5 h-5 text-violet-700" />
-              <h2 className="text-lg font-bold text-slate-900">Eligibility &amp; Academic Fit</h2>
+              <CheckCircle2 className="w-5 h-5 text-violet-700" />
+              <h2 className="text-base font-extrabold text-indigo-950">
+                Eligibility &amp; Academic Fit
+              </h2>
             </div>
             {program.eligibilityCriteria && program.eligibilityCriteria.length > 0 ? (
               <div className="space-y-2.5">
@@ -250,8 +287,8 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
                     className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/70"
                   >
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    <div className="text-sm text-slate-700">
-                      <span className="font-semibold text-slate-900">{crit.label}</span>
+                    <div className="text-xs sm:text-sm text-slate-700">
+                      <span className="font-semibold text-indigo-950">{crit.label}</span>
                       {crit.isMandatory && (
                         <span className="ml-2 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-violet-100 text-violet-700">
                           Mandatory
@@ -262,14 +299,14 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/70 text-sm text-slate-600 space-y-2">
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/70 text-xs sm:text-sm text-slate-600 space-y-2">
                 <p>
                   Designed for <strong>{program.degreeLevel}</strong> applicants targeting{' '}
                   <strong>{program.universityName}</strong> ({locationLabel}).
                 </p>
-                {program.nriQuotaAvailable && (
-                  <p className="text-emerald-700 font-medium">
-                    NRI Quota seats are available for eligible international/NRI-sponsored candidates.
+                {program.acceptanceRate && (
+                  <p>
+                    <strong>Estimated Acceptance Rate:</strong> {program.acceptanceRate}
                   </p>
                 )}
               </div>
@@ -277,10 +314,12 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
           </section>
 
           {/* Exam Requirements */}
-          <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+          <section className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
             <div className="flex items-center gap-2">
               <Clock className="w-5 h-5 text-violet-700" />
-              <h2 className="text-lg font-bold text-slate-900">Entrance &amp; Language Exams</h2>
+              <h2 className="text-base font-extrabold text-indigo-950">
+                Entrance &amp; Language Exams
+              </h2>
             </div>
             {program.examRequirements && program.examRequirements.length > 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -302,20 +341,18 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
                 ))}
               </div>
             ) : (
-              <p className="text-sm text-slate-600 bg-slate-50 p-4 rounded-xl border border-slate-200/70">
-                Standardized entrance or English/local language test requirements vary by applicant board. Check the official admissions portal for current exemptions and cut-offs.
+              <p className="text-xs sm:text-sm text-slate-600 bg-slate-50 p-4 rounded-xl border border-slate-200/70">
+                Standardized entrance or English/local language test requirements vary by applicant board. Check the official university admissions portal for current exemptions and cut-offs.
               </p>
             )}
           </section>
-        </div>
 
-        {/* Right Column: Interactive Documents Checklist & Timeline */}
-        <div className="space-y-6">
-          <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+          {/* Document Checklist */}
+          <section className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <FileCheck2 className="w-5 h-5 text-violet-700" />
-                <h2 className="text-base font-bold text-slate-900">Document Checklist</h2>
+                <h2 className="text-base font-extrabold text-indigo-950">Document Checklist</h2>
               </div>
               <span className="text-xs font-bold text-violet-700 bg-violet-50 px-2.5 py-0.5 rounded-full">
                 {completedDocsCount}/{docsChecklist.length}
@@ -334,7 +371,7 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
                         [doc.documentName]: !prev[doc.documentName]
                       }))
                     }
-                    className={`w-full text-left flex items-start gap-2.5 p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                    className={`w-full text-left flex items-start gap-2.5 p-3 rounded-xl border transition-colors cursor-pointer ${
                       checked
                         ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
                         : 'bg-slate-50 border-slate-200/70 text-slate-700 hover:bg-slate-100/70'
@@ -346,13 +383,11 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
                       <Square className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                     )}
                     <div className="text-xs">
-                      <span className={checked ? 'line-through font-medium' : 'font-medium'}>
+                      <span className={checked ? 'line-through font-medium' : 'font-semibold'}>
                         {doc.documentName}
                       </span>
                       {doc.notes && (
-                        <span className="block text-[11px] text-slate-500 mt-0.5">
-                          {doc.notes}
-                        </span>
+                        <span className="block text-[11px] text-slate-500 mt-0.5">{doc.notes}</span>
                       )}
                     </div>
                   </button>
@@ -360,28 +395,91 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
               })}
             </div>
           </section>
+        </div>
 
-          <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
-            <div className="flex items-center gap-2">
-              <Calendar className="w-5 h-5 text-violet-700" />
-              <h2 className="text-base font-bold text-slate-900">Data Lineage</h2>
-            </div>
-            <div className="text-xs text-slate-600 space-y-1.5">
-              <p>
-                <span className="text-slate-400">Source:</span>{' '}
-                <strong className="text-slate-800">{program.source}</strong>
+        {/* Sticky Right Action Panel */}
+        <aside className="lg:col-span-1 lg:sticky lg:top-20 space-y-4">
+          <div className="bg-white rounded-3xl border border-violet-200 p-6 shadow-sm space-y-4">
+            <div className="space-y-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-violet-700">
+                Admissions Next Steps
+              </span>
+              <h3 className="text-lg font-extrabold text-indigo-950">Apply or Shortlist</h3>
+              <p className="text-xs text-slate-500">
+                Verify latest fees and deadlines on the official university portal before submitting.
               </p>
-              <p>
-                <span className="text-slate-400">Last Verified:</span>{' '}
-                <strong className="text-slate-800">
+            </div>
+
+            <div className="space-y-2.5">
+              {portalUrl && (
+                <a
+                  href={portalUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full px-4 py-3 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-colors"
+                >
+                  <span>Apply on Official Site</span>
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              )}
+
+              <button
+                type="button"
+                onClick={handleSaveToTracker}
+                disabled={savingTracker || savedToTracker}
+                className={`w-full px-4 py-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 border transition-colors cursor-pointer ${
+                  savedToTracker
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-white border-slate-200 hover:bg-slate-50 text-indigo-950'
+                }`}
+              >
+                {savedToTracker ? <Check className="w-4 h-4" /> : <BookmarkPlus className="w-4 h-4 text-violet-600" />}
+                <span>{savedToTracker ? 'Shortlisted to Kanban' : 'Shortlist to Kanban'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onViewScholarships?.(program.country, program.degreeLevel)}
+                className="w-full px-4 py-3 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Award className="w-4 h-4" />
+                <span>View Matching Scholarships</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onAskAiCounselor(program)}
+                className="w-full px-4 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Bot className="w-4 h-4 text-violet-700" />
+                <span>Ask AI Counselor</span>
+              </button>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 flex items-center gap-1">
+                  <Calendar className="w-3.5 h-3.5" /> Deadline
+                </span>
+                <span className="font-bold text-indigo-950">
+                  {program.deadline || 'Rolling / Check Portal'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Program Code</span>
+                <span className="font-semibold text-slate-600">{program.programCode}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Verified</span>
+                <span className="font-semibold text-slate-600">
                   {program.lastVerifiedAt
                     ? new Date(program.lastVerifiedAt).toLocaleDateString()
-                    : 'Live Lookup'}
-                </strong>
-              </p>
+                    : 'Live'}
+                </span>
+              </div>
             </div>
-          </section>
-        </div>
+          </div>
+        </aside>
       </div>
     </div>
   );

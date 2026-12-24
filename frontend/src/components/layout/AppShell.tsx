@@ -42,7 +42,10 @@ export const AppShell: React.FC = () => {
     idOrCode: string;
     preview?: OpportunityDTO | null;
   } | null>(null);
-  const [selectedProgram, setSelectedProgram] = useState<UniversityProgramDTO | null>(null);
+  const [selectedProgram, setSelectedProgram] = useState<{
+    idOrCode: string;
+    preview?: UniversityProgramDTO | null;
+  } | null>(null);
   const [counselorPrefill, setCounselorPrefill] = useState<string>('');
 
   const [healthData, setHealthData] = useState<HealthCheckResponse | null>(null);
@@ -152,11 +155,18 @@ export const AppShell: React.FC = () => {
     if (selectedProgram) {
       return (
         <ProgramDetailView
-          program={selectedProgram}
+          programIdOrCode={selectedProgram.idOrCode}
+          initialProgram={selectedProgram.preview}
           onBack={() => setSelectedProgram(null)}
           onAskAiCounselor={() => {
             setSelectedProgram(null);
             setActiveView('admissions-ai-counselor');
+          }}
+          onViewScholarships={(country, degreeLevel) => {
+            const parts = [degreeLevel, country].filter(Boolean);
+            setGlobalSearch(parts.join(' '));
+            setSelectedProgram(null);
+            setActiveView('career-scholarships');
           }}
         />
       );
@@ -197,8 +207,8 @@ export const AppShell: React.FC = () => {
             onSelectScholarship={(opp) =>
               setSelectedScholarship({ idOrCode: opp.code || opp.id, preview: opp })
             }
-            onSelectScholarshipCode={(code) =>
-              setSelectedScholarship({ idOrCode: code, preview: null })
+            onSelectScholarshipCode={(code, snapshot) =>
+              setSelectedScholarship({ idOrCode: code, preview: snapshot ?? null })
             }
             initialSearch={globalSearch}
           />
@@ -208,8 +218,8 @@ export const AppShell: React.FC = () => {
           <TrackerView
             initialFilter="SCHOLARSHIP"
             onNavigate={(view) => setActiveView(view)}
-            onSelectScholarshipCode={(code) =>
-              setSelectedScholarship({ idOrCode: code, preview: null })
+            onSelectScholarshipCode={(code, snapshot) =>
+              setSelectedScholarship({ idOrCode: code, preview: snapshot ?? null })
             }
           />
         );
@@ -230,7 +240,17 @@ export const AppShell: React.FC = () => {
           <AdmissionsHubView
             onNavigate={(view) => setActiveView(view)}
             initialSearch={globalSearch}
-            onSelectProgram={(prog) => setSelectedProgram(prog)}
+            onSelectProgram={(prog) =>
+              setSelectedProgram({ idOrCode: prog.programCode || prog.id, preview: prog })
+            }
+            onSelectProgramCode={(code, snapshot) =>
+              setSelectedProgram({ idOrCode: code, preview: snapshot ?? null })
+            }
+            onCheckScholarships={(country, degreeLevel) => {
+              const parts = [degreeLevel, country].filter(Boolean);
+              setGlobalSearch(parts.join(' '));
+              setActiveView('career-scholarships');
+            }}
           />
         );
       case 'admissions-tracker':
@@ -238,6 +258,9 @@ export const AppShell: React.FC = () => {
           <TrackerView
             initialFilter="ADMISSION"
             onNavigate={(view) => setActiveView(view)}
+            onSelectProgramCode={(code, snapshot) =>
+              setSelectedProgram({ idOrCode: code, preview: snapshot ?? null })
+            }
           />
         );
       case 'admissions-ai-counselor':
@@ -245,7 +268,9 @@ export const AppShell: React.FC = () => {
           <AiCounselorView
             scope="ADMISSIONS"
             onNavigate={(view) => setActiveView(view)}
-            onSelectProgram={(prog) => setSelectedProgram(prog)}
+            onSelectProgram={(prog) =>
+              setSelectedProgram({ idOrCode: prog.programCode || prog.id, preview: prog })
+            }
           />
         );
       case 'learn-practice':

@@ -31,15 +31,18 @@ assert.strictEqual(emptyInput.success, false, 'Should reject empty chat input');
 const whitespaceOnly = scholarshipChatInputSchema.safeParse({ message: '   ' });
 assert.strictEqual(whitespaceOnly.success, false, 'Should reject whitespace-only input without audio');
 
-// 4. Response schema accepts transcribedText
+// 4. Response schema accepts transcribedText, missingInfo & clarifyingQuestion
 const validResponse = scholarshipChatResponseSchema.safeParse({
   assistantMessage: 'Here are scholarships in Germany.',
   transcribedText: 'Find scholarships in Germany',
   extractedProfile: {},
   matches: [],
   closeMatches: [],
-  followUpQuestion: null
+  followUpQuestion: null,
+  missingInfo: ['familyIncome', 'category'],
+  clarifyingQuestion: 'What is your annual family income?',
+  needsClarification: true
 });
-assert.strictEqual(validResponse.success, true, 'Response schema should allow transcribedText');
+assert.strictEqual(validResponse.success, true, 'Response schema should allow transcribedText and slot-filling fields');
 
 console.log('PASS: matching.schema.test.ts\n');

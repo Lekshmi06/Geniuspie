@@ -13,10 +13,15 @@ import {
   ExternalLink,
   Globe,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   Square
 } from 'lucide-react';
-import { addToTracker, getOpportunityById } from '../api/unified-os.api';
+import {
+  addToTracker,
+  getOpportunityById,
+  refreshLiveOpportunity
+} from '../api/unified-os.api';
 
 interface ScholarshipDetailViewProps {
   opportunityIdOrCode: string;
@@ -49,11 +54,28 @@ export const ScholarshipDetailView: React.FC<ScholarshipDetailViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [savingTracker, setSavingTracker] = useState<boolean>(false);
   const [savedToTracker, setSavedToTracker] = useState<boolean>(false);
+  const [refreshingLive, setRefreshingLive] = useState<boolean>(false);
+  const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(() => {
+    const snap = initialOpportunity as unknown as Record<string, unknown> | null;
+    return typeof snap?.lastCheckedAt === 'string' ? snap.lastCheckedAt : null;
+  });
   const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     let active = true;
     if (!opportunityIdOrCode) return;
+
+    const isUnsavedLive =
+      opportunityIdOrCode.toUpperCase().startsWith('LIVE-') ||
+      Boolean(initialOpportunity?.code?.toUpperCase().startsWith('LIVE-'));
+
+    if (isUnsavedLive && initialOpportunity) {
+      setOpportunity(initialOpportunity);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
     if (!initialOpportunity) setLoading(true);
     setError(null);
 
@@ -135,12 +157,62 @@ export const ScholarshipDetailView: React.FC<ScholarshipDetailViewProps> = ({
     if (!opportunity) return;
     setSavingTracker(true);
     try {
-      await addToTracker(opportunity.code);
+      await addToTracker({
+        itemType: 'SCHOLARSHIP',
+        opportunityId: opportunity.code,
+        opportunityData: opportunity
+      });
       setSavedToTracker(true);
     } catch {
       // Ignore duplicate or transient error
     } finally {
       setSavingTracker(false);
+    }
+  };
+
+  const isLiveSnapshot = Boolean(
+    opportunity?.code?.toUpperCase().startsWith('LIVE-') ||
+      opportunityIdOrCode.toUpperCase().startsWith('LIVE-')
+  );
+
+  const handleRefreshLive = async () => {
+    if (!opportunity || refreshingLive) return;
+    setRefreshingLive(true);
+    try {
+      const refreshed = await refreshLiveOpportunity({
+        code: opportunity.code,
+        title: opportunity.title,
+        provider: opportunity.provider,
+        officialUrl: opportunity.officialUrl || opportunity.applicationUrl
+      });
+      setLastCheckedAt(refreshed.lastCheckedAt);
+      setOpportunity((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          lastVerifiedAt: refreshed.lastCheckedAt,
+          ...(refreshed.deadline ? { deadline: refreshed.deadline } : {}),
+          ...(refreshed.status ? { status: refreshed.status } : {}),
+          ...(refreshed.verifiedSourceUrl
+            ? {
+                officialUrl: refreshed.verifiedSourceUrl,
+                applicationUrl: refreshed.verifiedSourceUrl
+              }
+            : {}),
+          ...(refreshed.amount
+            ? {
+                benefits: {
+                  ...prev.benefits,
+                  amountText: refreshed.amount
+                }
+              }
+            : {})
+        };
+      });
+    } catch {
+      // Keep existing snapshot if refresh fails
+    } finally {
+      setRefreshingLive(false);
     }
   };
 
@@ -475,27 +547,56 @@ export const ScholarshipDetailView: React.FC<ScholarshipDetailViewProps> = ({
 
           {/* Official Source & Last Verified Footer */}
           <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>
-                <strong>Source:</strong> {opportunity.sourcePortalName || opportunity.source} •{' '}
-                <strong>Last Verified:</strong>{' '}
-                {opportunity.lastVerifiedAt
-                  ? new Date(opportunity.lastVerifiedAt).toLocaleDateString()
-                  : 'Verified'}
-              </span>
+            <div className="flex items-start gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div>
+                  <strong>Source:</strong> {opportunity.sourcePortalName || opportunity.source} •{' '}
+                  <strong>Last Verified:</strong>{' '}
+                  {opportunity.lastVerifiedAt
+                    ? new Date(opportunity.lastVerifiedAt).toLocaleDateString()
+                    : 'Verified'}
+                </div>
+                {isLiveSnapshot && (
+                  <p className="text-[11px] text-slate-500">
+                    Saved on{' '}
+                    {new Date(
+                      ((opportunity as unknown as Record<string, unknown>).savedAt as string) ||
+                        opportunity.lastVerifiedAt ||
+                        Date.now()
+                    ).toLocaleDateString()}{' '}
+                    — verify latest deadline on official portal.
+                    {lastCheckedAt && (
+                      <span> (Last checked {new Date(lastCheckedAt).toLocaleDateString()})</span>
+                    )}
+                  </p>
+                )}
+              </div>
             </div>
-            {officialUrl && (
-              <a
-                href={officialUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="font-bold text-violet-700 hover:underline inline-flex items-center gap-1"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Official Portal</span>
-              </a>
-            )}
+            <div className="flex items-center gap-3">
+              {isLiveSnapshot && (
+                <button
+                  type="button"
+                  onClick={handleRefreshLive}
+                  disabled={refreshingLive}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-violet-200 hover:bg-violet-50 text-violet-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingLive ? 'animate-spin' : ''}`} />
+                  <span>{refreshingLive ? 'Refreshing...' : 'Refresh Details'}</span>
+                </button>
+              )}
+              {officialUrl && (
+                <a
+                  href={officialUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-bold text-violet-700 hover:underline inline-flex items-center gap-1"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Official Portal</span>
+                </a>
+              )}
+            </div>
           </div>
         </div>
 

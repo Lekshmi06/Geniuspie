@@ -1,28 +1,33 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import type { UniversityProgramDTO } from '@geniuspie/shared';
-import { Search, ExternalLink, Sparkles, BookmarkPlus, RotateCcw, Eye, X } from 'lucide-react';
+import {
+  Search,
+  ExternalLink,
+  Sparkles,
+  BookmarkPlus,
+  RotateCcw,
+  Eye,
+  Award,
+  Check,
+  SlidersHorizontal
+} from 'lucide-react';
 import { fetchAdmissionsPrograms, addToTracker } from '../api/unified-os.api';
 import { detectCountryInQuery } from '../utils/countrySearch';
 
-const BASE_COUNTRY_OPTIONS = [
-  'India',
-  'Germany',
-  'Japan',
-  'Canada',
-  'USA',
-  'United Kingdom',
-  'France',
-  'Australia',
-  'Ireland',
-  'Netherlands',
-  'Sweden',
-  'Singapore'
+const COUNTRY_PILLS = ['', 'UK', 'USA', 'Canada', 'Germany', 'Australia', 'Ireland', 'Japan', 'India'];
+const DEGREE_PILLS = [
+  { id: '', label: 'All Degrees' },
+  { id: 'UG', label: 'UG / Bachelors' },
+  { id: 'PG', label: 'PG / Masters' },
+  { id: 'MBA', label: 'MBA' },
+  { id: 'PHD', label: 'PhD' }
 ];
 
 interface AdmissionsViewProps {
   initialSearch?: string;
   compactHeader?: boolean;
   onSelectProgram?: (program: UniversityProgramDTO) => void;
+  onCheckScholarships?: (country?: string, degreeLevel?: string) => void;
   externalSync?: {
     syncId: number;
     query: string;
@@ -32,9 +37,9 @@ interface AdmissionsViewProps {
 }
 
 const MONOGRAM_COLORS = [
+  'bg-violet-700 text-white',
   'bg-indigo-600 text-white',
   'bg-emerald-600 text-white',
-  'bg-amber-600 text-white',
   'bg-slate-800 text-white'
 ];
 
@@ -42,19 +47,23 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   initialSearch = '',
   compactHeader = false,
   onSelectProgram,
+  onCheckScholarships,
   externalSync
 }) => {
   const [programs, setPrograms] = useState<UniversityProgramDTO[]>([]);
+  const [closeMatches, setCloseMatches] = useState<UniversityProgramDTO[]>([]);
   const [search, setSearch] = useState<string>(initialSearch);
   const [country, setCountry] = useState<string>('');
   const [degreeLevel, setDegreeLevel] = useState<string>('');
   const [intakeFilter, setIntakeFilter] = useState<string>('');
+  const [studyMode, setStudyMode] = useState<string>('');
   const [nriOnly, setNriOnly] = useState<boolean>(false);
+  const [sortBy, setSortBy] = useState<'relevance' | 'tuition_asc' | 'tuition_desc' | 'deadline_asc'>('relevance');
   const [aiMode, setAiMode] = useState<'gemini' | 'rule-fallback' | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [savedMap, setSavedMap] = useState<Record<string, boolean>>({});
-  const [selectedProgram, setSelectedProgram] = useState<UniversityProgramDTO | null>(null);
+  const [selectedProgramModal, setSelectedProgramModal] = useState<UniversityProgramDTO | null>(null);
   const [page, setPage] = useState<number>(1);
   const [hasMore, setHasMore] = useState<boolean>(false);
   const [totalCount, setTotalCount] = useState<number>(0);
@@ -71,17 +80,27 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
       const effectiveCountry =
         opts?.countryOverride !== undefined ? opts.countryOverride : country;
       const effectivePage = opts?.pageOverride ?? 1;
+      const mappedDegree = degreeLevel === 'MBA' ? 'PG' : degreeLevel;
+      const combinedQuery =
+        degreeLevel === 'MBA' && !search.toLowerCase().includes('mba')
+          ? `${search} MBA`.trim()
+          : search.trim();
+
       try {
         const res = await fetchAdmissionsPrograms({
-          q: search.trim() || undefined,
+          q: combinedQuery || undefined,
           country: effectiveCountry || undefined,
-          degreeLevel: degreeLevel || undefined,
+          degreeLevel: mappedDegree || undefined,
           nriOnly: nriOnly ? true : undefined,
+          intake: intakeFilter || undefined,
+          studyMode: studyMode || undefined,
+          sort: sortBy,
           page: effectivePage,
           limit: 12,
           live: opts?.live
         });
         setPrograms((prev) => (opts?.append ? [...prev, ...res.programs] : res.programs));
+        setCloseMatches(res.closeMatches ?? []);
         setPage(res.page ?? effectivePage);
         setHasMore(Boolean(res.hasMore));
         setTotalCount(res.totalCount ?? res.programs.length);
@@ -92,7 +111,7 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
         setLoading(false);
       }
     },
-    [search, country, degreeLevel, nriOnly]
+    [search, country, degreeLevel, intakeFilter, studyMode, nriOnly, sortBy]
   );
 
   useEffect(() => {
@@ -101,11 +120,12 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
       return;
     }
     loadPrograms();
-  }, [country, degreeLevel, nriOnly]);
+  }, [country, degreeLevel, intakeFilter, studyMode, nriOnly, sortBy]);
 
   useEffect(() => {
     if (!externalSync) return;
     setPrograms(externalSync.programs);
+    setCloseMatches([]);
     setSearch(externalSync.query);
     const detected = detectCountryInQuery(externalSync.query);
     const nextCountry = detected || '';
@@ -134,19 +154,14 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
   };
 
   const handleResetFilters = () => {
+    setSearch('');
     setCountry('');
     setDegreeLevel('');
     setIntakeFilter('');
+    setStudyMode('');
     setNriOnly(false);
+    setSortBy('relevance');
   };
-
-  const dynamicCountries = Array.from(
-    new Set([
-      ...BASE_COUNTRY_OPTIONS,
-      ...programs.map((p) => p.country).filter(Boolean),
-      ...(country ? [country] : [])
-    ])
-  ).sort();
 
   const handleSaveToTracker = async (prog: UniversityProgramDTO) => {
     try {
@@ -157,19 +172,9 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
       });
       setSavedMap((prev) => ({ ...prev, [prog.programCode]: true }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save program to tracker.');
+      setError(err instanceof Error ? err.message : 'Failed to shortlist program.');
     }
   };
-
-  const filtered = programs.filter((prog) => {
-    if (
-      intakeFilter &&
-      !prog.intakeMonths.some((m) => m.toLowerCase().includes(intakeFilter.toLowerCase()))
-    ) {
-      return false;
-    }
-    return true;
-  });
 
   const getMonogram = (name: string) =>
     name
@@ -179,45 +184,185 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
       .map((w) => w[0]?.toUpperCase())
       .join('') || 'UN';
 
-  const renderSourceBadge = (source: string) => {
-    if (source === 'LIVE_WEB_GROUNDED') {
-      return (
-        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-          Live Web Verified
-        </span>
-      );
-    }
-    if (source === 'GEMINI_LIVE_KNOWLEDGE') {
-      return (
-        <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
-          Live Gemini AI
-        </span>
-      );
-    }
+  const renderProgramCard = (prog: UniversityProgramDTO, idx: number) => {
+    const tuitionText =
+      prog.tuitionFee.amount === 0
+        ? 'Public / No Tuition'
+        : `${prog.tuitionFee.currency} ${prog.tuitionFee.amount.toLocaleString()}/${prog.tuitionFee.period.replace('per_', '')}`;
+    const intakeText = prog.intakeMonths.length > 0 ? prog.intakeMonths.slice(0, 2).join(', ') : 'Annual';
+    const studyModeLabel = prog.studyMode ? prog.studyMode.replace('_', ' ') : 'On Campus';
+
     return (
-      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold">
-        Verified KG
-      </span>
+      <div
+        key={prog.programCode}
+        className="bg-white rounded-2xl border border-violet-100 hover:border-violet-300 shadow-xs p-5 flex flex-col justify-between space-y-4 transition-all"
+      >
+        <div className="space-y-3.5">
+          {/* University Header + QS Ranking */}
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-11 h-11 rounded-xl flex items-center justify-center font-extrabold text-sm shrink-0 ${
+                  MONOGRAM_COLORS[idx % MONOGRAM_COLORS.length]
+                }`}
+              >
+                {getMonogram(prog.universityName)}
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-indigo-950 truncate">
+                  {prog.universityName}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {prog.state ? `${prog.state}, ${prog.country}` : prog.country}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col items-end gap-1 shrink-0">
+              {prog.qsRanking != null && (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                  QS #{prog.qsRanking}
+                </span>
+              )}
+              {prog.nriQuotaAvailable && (
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                  NRI Quota
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Program Title */}
+          <div>
+            <h4
+              onClick={() =>
+                onSelectProgram ? onSelectProgram(prog) : setSelectedProgramModal(prog)
+              }
+              className="text-base font-extrabold text-violet-800 hover:text-violet-950 cursor-pointer leading-snug transition-colors"
+            >
+              {prog.programName}
+            </h4>
+            {prog.matchReason && (
+              <p className="text-[11px] font-semibold text-indigo-600 mt-1">{prog.matchReason}</p>
+            )}
+          </div>
+
+          {/* Snapshot Chips */}
+          <div className="grid grid-cols-2 gap-2 text-xs bg-violet-50/50 border border-violet-100/80 rounded-xl p-3">
+            <div>
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Tuition</span>
+              <span className="font-bold text-indigo-950">{tuitionText}</span>
+            </div>
+            <div>
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Intake</span>
+              <span className="font-semibold text-slate-800">{intakeText}</span>
+            </div>
+            <div>
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Duration</span>
+              <span className="font-semibold text-slate-800">
+                {prog.duration || (prog.degreeLevel === 'UG' ? '3–4 Years' : '1–2 Years')}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Study Mode</span>
+              <span className="font-semibold text-slate-800">{studyModeLabel}</span>
+            </div>
+          </div>
+
+          {/* Exam / Waiver Badges */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-bold">
+              {prog.degreeLevel}
+            </span>
+            {prog.examRequirements && prog.examRequirements.length > 0 ? (
+              prog.examRequirements.slice(0, 3).map((ex, i) => (
+                <span
+                  key={i}
+                  className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-semibold"
+                >
+                  {ex.examName}
+                  {ex.minScore ? ` ${ex.minScore}` : ''}
+                </span>
+              ))
+            ) : (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
+                Test / Waiver Check Portal
+              </span>
+            )}
+            {prog.scholarshipsAvailable && (
+              <span className="px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 text-[10px] font-bold">
+                Scholarships Available
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Bottom Actions */}
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                onSelectProgram ? onSelectProgram(prog) : setSelectedProgramModal(prog)
+              }
+              className="px-3 py-2 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>More Details</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSaveToTracker(prog)}
+              className={`px-3 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                savedMap[prog.programCode]
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
+              }`}
+            >
+              {savedMap[prog.programCode] ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : (
+                <BookmarkPlus className="w-3.5 h-3.5" />
+              )}
+              <span>{savedMap[prog.programCode] ? 'Shortlisted' : 'Shortlist'}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onCheckScholarships?.(prog.country, prog.degreeLevel)}
+            className="px-3 py-2 rounded-xl bg-violet-50 hover:bg-violet-100 text-violet-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Award className="w-3.5 h-3.5" />
+            <span>Check Scholarships</span>
+          </button>
+        </div>
+      </div>
     );
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
+    <div className="space-y-5 max-w-7xl mx-auto">
+      {/* Header + Live Search */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className={`${compactHeader ? 'text-xl' : 'text-2xl'} font-extrabold text-slate-900 tracking-tight`}>
-              {compactHeader ? 'Admission Recommendations' : 'Global Admissions'}
+            <h2
+              className={`${
+                compactHeader ? 'text-xl' : 'text-2xl'
+              } font-extrabold text-indigo-950 tracking-tight`}
+            >
+              {compactHeader ? 'Global Admissions & Program Finder' : 'Global Admissions'}
             </h2>
             {aiMode === 'gemini' && (
-              <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold inline-flex items-center gap-1">
+              <span className="px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-800 text-xs font-bold inline-flex items-center gap-1">
                 <Sparkles className="w-3 h-3" />
                 Live Gemini Active
               </span>
             )}
           </div>
           <p className="text-sm text-slate-500">
-            Search live universities &amp; courses worldwide or explore Kerala NRI quotas (CUSAT, KAU).
+            Explore degree programs abroad, compare tuition &amp; intakes, and shortlist universities to your Kanban board.
           </p>
         </div>
 
@@ -228,14 +373,14 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="e.g., computer science universities in Germany..."
-              className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              placeholder="e.g., MSc Computer Science in Germany..."
+              className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-600"
             />
           </div>
           <button
             type="submit"
             disabled={loading}
-            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+            className="px-4 py-2 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>{loading ? 'Searching...' : 'Search Live'}</span>
@@ -243,198 +388,168 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
         </form>
       </div>
 
-      {/* Filters */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center gap-3 shadow-xs">
-        <select
-          value={country}
-          onChange={(e) => setCountry(e.target.value)}
-          aria-label="Filter by Country"
-          className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-        >
-          <option value="">All Countries</option>
-          {dynamicCountries.map((c) => (
-            <option key={c} value={c}>
-              {c === 'India' ? 'India (Kerala)' : c}
-            </option>
-          ))}
-        </select>
+      {/* Quick-Filter Pills & Sort Controls (Leverage Edu Style) */}
+      <div className="bg-white rounded-2xl border border-violet-100 p-4 sm:p-5 space-y-4 shadow-xs">
+        {/* Destination Country Pills */}
+        <div className="space-y-2">
+          <span className="text-xs font-bold uppercase tracking-wider text-indigo-950 block">
+            Destination Country
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {COUNTRY_PILLS.map((c) => (
+              <button
+                key={c || 'all-dest'}
+                type="button"
+                onClick={() => setCountry(c)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                  country.toLowerCase() === c.toLowerCase()
+                    ? 'bg-violet-700 text-white shadow-xs'
+                    : 'bg-violet-50/70 text-indigo-950 hover:bg-violet-100 border border-violet-100'
+                }`}
+              >
+                {c || 'All Destinations'}
+              </button>
+            ))}
+          </div>
+        </div>
 
-        <select
-          value={degreeLevel}
-          onChange={(e) => setDegreeLevel(e.target.value)}
-          aria-label="Degree Level"
-          className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-        >
-          <option value="">All Degree Levels</option>
-          <option value="UG">Undergraduate (UG)</option>
-          <option value="PG">Postgraduate (PG)</option>
-        </select>
+        {/* Degree Level Pills */}
+        <div className="space-y-2">
+          <span className="text-xs font-bold uppercase tracking-wider text-indigo-950 block">
+            Degree Level
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {DEGREE_PILLS.map((deg) => (
+              <button
+                key={deg.id || 'all-deg'}
+                type="button"
+                onClick={() => setDegreeLevel(deg.id)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                  degreeLevel === deg.id
+                    ? 'bg-violet-700 text-white shadow-xs'
+                    : 'bg-slate-50 text-slate-700 hover:bg-violet-50 border border-slate-200'
+                }`}
+              >
+                {deg.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
-        <select
-          value={intakeFilter}
-          onChange={(e) => setIntakeFilter(e.target.value)}
-          aria-label="Intake"
-          className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-        >
-          <option value="">All Intakes</option>
-          <option value="July">July / August</option>
-          <option value="September">September</option>
-          <option value="October">October / April</option>
-        </select>
+        {/* Secondary Filters & Sort */}
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div>
+              <label className="text-[11px] font-bold text-slate-500 block mb-1">Intake</label>
+              <select
+                value={intakeFilter}
+                onChange={(e) => setIntakeFilter(e.target.value)}
+                className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-600"
+              >
+                <option value="">All Intakes</option>
+                <option value="September">Fall / September</option>
+                <option value="October">Winter / October</option>
+                <option value="January">Spring / January</option>
+                <option value="April">April</option>
+              </select>
+            </div>
 
-        <label className="inline-flex items-center space-x-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={nriOnly}
-            onChange={(e) => setNriOnly(e.target.checked)}
-            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-          />
-          <span>NRI Quota Only</span>
-        </label>
+            <div>
+              <label className="text-[11px] font-bold text-slate-500 block mb-1">Study Mode</label>
+              <select
+                value={studyMode}
+                onChange={(e) => setStudyMode(e.target.value)}
+                className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-600"
+              >
+                <option value="">All Modes</option>
+                <option value="ON_CAMPUS">On Campus</option>
+                <option value="HYBRID">Hybrid</option>
+                <option value="ONLINE">Online</option>
+              </select>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 px-3 py-2 rounded-xl cursor-pointer mt-4">
+              <input
+                type="checkbox"
+                checked={nriOnly}
+                onChange={(e) => setNriOnly(e.target.checked)}
+                className="rounded text-violet-700 focus:ring-violet-600"
+              />
+              <span>NRI Quota Only</span>
+            </label>
+          </div>
+
+          <div className="min-w-[180px]">
+            <label className="text-[11px] font-bold text-slate-500 flex items-center gap-1 mb-1">
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>Sort By</span>
+            </label>
+            <select
+              value={sortBy}
+              onChange={(e) =>
+                setSortBy(
+                  e.target.value as 'relevance' | 'tuition_asc' | 'tuition_desc' | 'deadline_asc'
+                )
+              }
+              className="w-full bg-violet-50/70 border border-violet-200 rounded-xl px-3 py-2 text-xs font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-violet-600"
+            >
+              <option value="relevance">Relevance</option>
+              <option value="tuition_asc">Lowest Tuition</option>
+              <option value="tuition_desc">Highest Tuition</option>
+              <option value="deadline_asc">Nearest Deadline</option>
+            </select>
+          </div>
+        </div>
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">
           {error}
         </div>
       )}
 
       {loading ? (
         <div className="py-12 text-center text-sm text-slate-500">
-          Searching university programs...
+          Searching &amp; ranking university programs...
         </div>
-      ) : filtered.length === 0 ? (
+      ) : programs.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3 shadow-xs">
-          <p className="text-sm font-semibold text-slate-800">
+          <p className="text-sm font-semibold text-indigo-950">
             No matching programs found for the current search and filter combination.
           </p>
           <p className="text-xs text-slate-500">
-            Try resetting your country or intake filters, or search with a broader keyword.
+            Try resetting your destination, degree, or intake filters to view all available programs.
           </p>
           <button
             type="button"
             onClick={handleResetFilters}
-            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Filters</span>
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filtered.map((prog, idx) => (
-            <div
-              key={prog.programCode}
-              className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col justify-between space-y-5"
-            >
-              <div className="space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div
-                    className={`w-16 h-16 rounded-2xl flex items-center justify-center text-lg font-extrabold shrink-0 shadow-xs ${
-                      MONOGRAM_COLORS[idx % MONOGRAM_COLORS.length]
-                    }`}
-                  >
-                    {getMonogram(prog.universityName)}
-                  </div>
-                  <div className="flex flex-wrap justify-end gap-1.5">
-                    <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">
-                      {prog.degreeLevel}
-                    </span>
-                    {prog.nriQuotaAvailable && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-green-100 text-green-700 text-[11px] font-bold">
-                        NRI Quota
-                      </span>
-                    )}
-                    {renderSourceBadge(prog.source)}
-                  </div>
-                </div>
+        <div className="space-y-8">
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-5">
+            {programs.map(renderProgramCard)}
+          </div>
 
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 leading-snug">
-                    {prog.universityName}
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {prog.state ? `${prog.state}, ${prog.country}` : prog.country}
-                  </p>
-                </div>
-
-                <div className="bg-slate-50 rounded-xl p-4 space-y-2 text-xs border border-slate-100">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Program</span>
-                    <span className="font-semibold text-slate-800 text-right">
-                      {prog.programName}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Intakes</span>
-                    <span className="font-semibold text-slate-800 text-right">
-                      {prog.intakeMonths.join(', ') || 'Annual'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Tuition</span>
-                    <span className="font-bold text-indigo-700 text-right">
-                      {prog.tuitionFee.currency} {prog.tuitionFee.amount.toLocaleString()} /{' '}
-                      {prog.tuitionFee.period.replace('per_', '')}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2 pt-1 border-t border-slate-200/70 text-[11px] text-slate-500">
-                    <span>Source: {prog.source}</span>
-                    <span>
-                      Verified:{' '}
-                      {prog.lastVerifiedAt
-                        ? new Date(prog.lastVerifiedAt).toLocaleDateString()
-                        : 'Recent'}
-                    </span>
-                  </div>
-                </div>
+          {closeMatches.length > 0 && (
+            <div className="space-y-4 pt-4 border-t border-violet-100">
+              <div>
+                <h3 className="text-base font-extrabold text-indigo-950">
+                  Related Programs ({closeMatches.length})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Additional verified university options in related regions or degree levels.
+                </p>
               </div>
-
-              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSelectProgram ? onSelectProgram(prog) : setSelectedProgram(prog)
-                    }
-                    className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>View Details</span>
-                  </button>
-                  <button
-                    onClick={() => handleSaveToTracker(prog)}
-                    className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
-                  >
-                    <BookmarkPlus className="w-3.5 h-3.5" />
-                    <span>{savedMap[prog.programCode] ? 'Saved' : 'Save'}</span>
-                  </button>
-                </div>
-
-                {prog.applicationUrl ? (
-                  <a
-                    href={prog.applicationUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
-                  >
-                    <span>Apply Now</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSelectProgram ? onSelectProgram(prog) : setSelectedProgram(prog)
-                    }
-                    className="px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-bold cursor-pointer"
-                  >
-                    Details
-                  </button>
-                )}
+              <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-5">
+                {closeMatches.map(renderProgramCard)}
               </div>
             </div>
-          ))}
+          )}
         </div>
       )}
 
@@ -443,106 +558,35 @@ export const AdmissionsView: React.FC<AdmissionsViewProps> = ({
           <button
             type="button"
             onClick={() => loadPrograms({ pageOverride: page + 1, append: true })}
-            className="px-5 py-2.5 rounded-xl bg-white border border-slate-200 hover:border-indigo-300 text-xs font-bold text-indigo-700 shadow-xs cursor-pointer"
+            className="px-5 py-2.5 rounded-xl bg-white border border-violet-200 hover:border-violet-400 text-xs font-bold text-violet-700 shadow-xs cursor-pointer"
           >
             Load More Programs ({programs.length} of {totalCount})
           </button>
         </div>
       )}
 
-      {/* Program Details Modal */}
-      {selectedProgram && (
+      {/* Fallback Quick Modal if rendered standalone */}
+      {selectedProgramModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-xl w-full max-h-[85vh] overflow-y-auto p-6 space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
-                    {selectedProgram.degreeLevel} •{' '}
-                    {selectedProgram.state
-                      ? `${selectedProgram.state}, ${selectedProgram.country}`
-                      : selectedProgram.country}
-                  </span>
-                  {selectedProgram.nriQuotaAvailable && (
-                    <span className="px-2 py-0.5 rounded-full bg-green-100 text-green-700 text-[10px] font-bold">
-                      NRI Quota Available
-                    </span>
-                  )}
-                </div>
-                <h3 className="text-lg font-extrabold text-slate-900 mt-1">
-                  {selectedProgram.universityName}
-                </h3>
-                <p className="text-sm font-semibold text-indigo-600">
-                  {selectedProgram.programName}
-                </p>
-              </div>
+          <div className="bg-white rounded-2xl border border-violet-200 shadow-xl max-w-lg w-full p-6 space-y-4">
+            <h3 className="text-lg font-extrabold text-indigo-950">
+              {selectedProgramModal.programName}
+            </h3>
+            <p className="text-xs text-slate-600">{selectedProgramModal.universityName}</p>
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setSelectedProgram(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-                aria-label="Close program details"
+                onClick={() => setSelectedProgramModal(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                Close
               </button>
-            </div>
-
-            <div className="bg-slate-50 rounded-xl p-4 space-y-2 text-xs border border-slate-100">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Tuition Fee</span>
-                <span className="font-bold text-indigo-700">
-                  {selectedProgram.tuitionFee.currency}{' '}
-                  {selectedProgram.tuitionFee.amount.toLocaleString()} /{' '}
-                  {selectedProgram.tuitionFee.period.replace('per_', '')}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Intakes</span>
-                <span className="font-semibold text-slate-800">
-                  {selectedProgram.intakeMonths.join(', ') || 'Annual'}
-                </span>
-              </div>
-            </div>
-
-            {selectedProgram.examRequirements.length > 0 && (
-              <div className="space-y-1">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Exam Requirements
-                </p>
-                {selectedProgram.examRequirements.map((ex, i) => (
-                  <p key={i} className="text-xs text-slate-700">
-                    • {ex.examName} {ex.minScore ? `(${ex.minScore})` : ''}
-                  </p>
-                ))}
-              </div>
-            )}
-
-            {selectedProgram.documentRequirements.length > 0 && (
-              <div className="space-y-1">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Required Documents
-                </p>
-                {selectedProgram.documentRequirements.map((doc, i) => (
-                  <p key={i} className="text-xs text-slate-700">
-                    • {doc.documentName} ({doc.isMandatory ? 'Mandatory' : 'Optional'})
-                  </p>
-                ))}
-              </div>
-            )}
-
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => handleSaveToTracker(selectedProgram)}
-                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
-              >
-                {savedMap[selectedProgram.programCode] ? 'Saved to Tracker' : 'Save to Tracker'}
-              </button>
-              {selectedProgram.applicationUrl && (
+              {selectedProgramModal.applicationUrl && (
                 <a
-                  href={selectedProgram.applicationUrl}
+                  href={selectedProgramModal.applicationUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-xl bg-violet-700 text-white text-xs font-bold inline-flex items-center gap-1"
                 >
                   <span>Apply Now</span>
                   <ExternalLink className="w-3.5 h-3.5" />

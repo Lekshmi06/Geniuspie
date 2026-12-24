@@ -34,10 +34,26 @@ interface ChatMessageItem {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  clarifyingQuestion?: string | null;
+  needsClarification?: boolean;
   matches?: OpportunityMatchResult[];
   closeMatches?: OpportunityMatchResult[];
   matchedPrograms?: UniversityProgramDTO[];
 }
+
+const MISSING_SLOT_CHIP_PROMPTS: Record<string, { label: string; prompt: string }> = {
+  educationLevel: { label: '+ Add education level', prompt: 'My education level is ' },
+  fieldOfStudy: { label: '+ Add field of study', prompt: 'My field of study is ' },
+  state: { label: '+ Add state', prompt: 'My home state is ' },
+  annualIncome: { label: '+ Add family income', prompt: 'My annual family income is ₹' },
+  familyIncome: { label: '+ Add family income', prompt: 'My annual family income is ₹' },
+  category: { label: '+ Add category', prompt: 'My category is ' },
+  targetCountry: { label: '+ Add target country', prompt: 'I want to study in ' },
+  academicPercentage: { label: '+ Add academic marks', prompt: 'My academic score is ' },
+  examPreference: { label: '+ Add exam preference', prompt: 'My exam preference is ' },
+  degree: { label: '+ Add degree level', prompt: 'I am applying for ' },
+  field: { label: '+ Add field of study', prompt: 'My field of study is ' }
+};
 
 export interface CounselorResultsSyncPayload {
   query: string;
@@ -141,6 +157,18 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
     return null;
   });
   const [aiFallbackReason, setAiFallbackReason] = useState<string | null>(null);
+  const [missingInfo, setMissingInfo] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { missingInfo?: string[] };
+        if (Array.isArray(parsed.missingInfo)) return parsed.missingInfo;
+      }
+    } catch {
+      // Ignore
+    }
+    return [];
+  });
   const [geniusSummary, setGeniusSummary] = useState<{
     overallPercentage: number;
     overallTier: string;
@@ -158,12 +186,12 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
     try {
       localStorage.setItem(
         storageKey,
-        JSON.stringify({ messages, extractedChips, aiMode })
+        JSON.stringify({ messages, extractedChips, aiMode, missingInfo })
       );
     } catch {
       // Ignore quota errors
     }
-  }, [storageKey, messages, extractedChips, aiMode]);
+  }, [storageKey, messages, extractedChips, aiMode, missingInfo]);
 
   const handleClearChat = () => {
     try {
@@ -173,6 +201,7 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
     }
     setMessages([welcomeMessage]);
     setExtractedChips({});
+    setMissingInfo([]);
     setAiMode(null);
     setAiFallbackReason(null);
     setError(null);
@@ -251,12 +280,15 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
       const scopedCloseMatches = scope === 'SCHOLARSHIPS' ? response.closeMatches : [];
       const scopedPrograms = scope === 'ADMISSIONS' ? response.matchedPrograms ?? [] : [];
 
+      setMissingInfo(response.missingInfo ?? []);
       setMessages((prev) => [
         ...prev,
         {
           id: `assistant-${Date.now()}`,
           role: 'assistant',
           content: response.assistantMessage,
+          clarifyingQuestion: response.clarifyingQuestion ?? null,
+          needsClarification: Boolean(response.needsClarification),
           matches: scopedMatches,
           closeMatches: scopedCloseMatches,
           matchedPrograms: scopedPrograms
@@ -332,12 +364,15 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
       const scopedCloseMatches = scope === 'SCHOLARSHIPS' ? response.closeMatches : [];
       const scopedPrograms = scope === 'ADMISSIONS' ? response.matchedPrograms ?? [] : [];
 
+      setMissingInfo(response.missingInfo ?? []);
       setMessages((prev) => [
         ...prev,
         {
           id: `assistant-${Date.now()}`,
           role: 'assistant',
           content: response.assistantMessage,
+          clarifyingQuestion: response.clarifyingQuestion ?? null,
+          needsClarification: Boolean(response.needsClarification),
           matches: scopedMatches,
           closeMatches: scopedCloseMatches,
           matchedPrograms: scopedPrograms
@@ -831,6 +866,25 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
               >
                 <p>{msg.content}</p>
 
+                {msg.role === 'assistant' && msg.clarifyingQuestion && (
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                      msg.needsClarification
+                        ? 'bg-amber-50/90 border-amber-300 text-amber-950'
+                        : 'bg-violet-50/80 border-violet-200/80 text-indigo-950'
+                    }`}
+                  >
+                    <span
+                      className={`font-bold ${
+                        msg.needsClarification ? 'text-amber-800' : 'text-violet-700'
+                      }`}
+                    >
+                      {msg.needsClarification ? 'Clarification needed: ' : 'Follow-up: '}
+                    </span>
+                    {msg.clarifyingQuestion}
+                  </div>
+                )}
+
                 {scope === 'ADMISSIONS' && msg.matchedPrograms && msg.matchedPrograms.length > 0 && (
                   <div className="space-y-2.5 pt-2">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
@@ -875,6 +929,30 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
           {error && (
             <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
               {error}
+            </div>
+          )}
+
+          {missingInfo.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-400 mr-1">
+                Missing details:
+              </span>
+              {missingInfo.map((slot) => {
+                const cfg = MISSING_SLOT_CHIP_PROMPTS[slot] || {
+                  label: `+ Add ${slot}`,
+                  prompt: `My ${slot} is `
+                };
+                return (
+                  <button
+                    key={slot}
+                    type="button"
+                    onClick={() => setInput(cfg.prompt)}
+                    className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 transition-colors cursor-pointer"
+                  >
+                    {cfg.label}
+                  </button>
+                );
+              })}
             </div>
           )}
 

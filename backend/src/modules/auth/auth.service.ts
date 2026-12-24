@@ -7,8 +7,10 @@ import {
   OpportunityLevel,
   otpRequestSchema,
   otpVerifySchema,
-  registerSchema
+  registerSchema,
+  ValidationErrorDetail
 } from '@geniuspie/shared';
+import { formatZodError } from '../questions/response.helper';
 import {
   AuthAccount,
   computeAgeFromDob,
@@ -30,9 +32,14 @@ import { StudentProfile } from '../knowledge-graph/student-profile.model';
 export class AuthServiceError extends Error {
   public readonly statusCode: number;
   public readonly code: string;
-  public readonly details?: unknown;
+  public readonly details?: ValidationErrorDetail[];
 
-  constructor(statusCode: number, code: string, message: string, details?: unknown) {
+  constructor(
+    statusCode: number,
+    code: string,
+    message: string,
+    details?: ValidationErrorDetail[]
+  ) {
     super(message);
     this.name = 'AuthServiceError';
     this.statusCode = statusCode;
@@ -81,12 +88,8 @@ async function findByIdentifier(identifier: string): Promise<IAuthAccountDocumen
 export async function registerAccount(rawBody: unknown): Promise<AuthSessionPayload> {
   const parsed = registerSchema.safeParse(rawBody);
   if (!parsed.success) {
-    throw new AuthServiceError(
-      400,
-      'VALIDATION_ERROR',
-      parsed.error.issues[0]?.message || 'Invalid registration data.',
-      parsed.error.issues
-    );
+    const formatted = formatZodError(parsed.error);
+    throw new AuthServiceError(400, 'VALIDATION_ERROR', formatted.message, formatted.details);
   }
 
   const input = parsed.data;
@@ -158,12 +161,8 @@ export async function registerAccount(rawBody: unknown): Promise<AuthSessionPayl
 export async function loginAccount(rawBody: unknown): Promise<AuthSessionPayload> {
   const parsed = loginSchema.safeParse(rawBody);
   if (!parsed.success) {
-    throw new AuthServiceError(
-      400,
-      'VALIDATION_ERROR',
-      parsed.error.issues[0]?.message || 'Invalid login credentials.',
-      parsed.error.issues
-    );
+    const formatted = formatZodError(parsed.error);
+    throw new AuthServiceError(400, 'VALIDATION_ERROR', formatted.message, formatted.details);
   }
 
   const input = parsed.data;
@@ -201,11 +200,8 @@ export async function requestOtp(rawBody: unknown): Promise<{
 }> {
   const parsed = otpRequestSchema.safeParse(rawBody);
   if (!parsed.success) {
-    throw new AuthServiceError(
-      400,
-      'VALIDATION_ERROR',
-      parsed.error.issues[0]?.message || 'Invalid OTP request.'
-    );
+    const formatted = formatZodError(parsed.error);
+    throw new AuthServiceError(400, 'VALIDATION_ERROR', formatted.message, formatted.details);
   }
 
   const account = await findByIdentifier(parsed.data.identifier);
@@ -229,11 +225,8 @@ export async function requestOtp(rawBody: unknown): Promise<{
 export async function verifyOtp(rawBody: unknown): Promise<AuthSessionPayload> {
   const parsed = otpVerifySchema.safeParse(rawBody);
   if (!parsed.success) {
-    throw new AuthServiceError(
-      400,
-      'VALIDATION_ERROR',
-      parsed.error.issues[0]?.message || 'Invalid OTP verification request.'
-    );
+    const formatted = formatZodError(parsed.error);
+    throw new AuthServiceError(400, 'VALIDATION_ERROR', formatted.message, formatted.details);
   }
 
   const account = await findByIdentifier(parsed.data.identifier);
@@ -324,12 +317,8 @@ function mapPersonaLevels(persona: string): {
 export async function saveOnboardingProfile(userId: string, rawBody: unknown) {
   const parsed = onboardingProfileSchema.safeParse(rawBody);
   if (!parsed.success) {
-    throw new AuthServiceError(
-      400,
-      'VALIDATION_ERROR',
-      parsed.error.issues[0]?.message || 'Invalid onboarding profile details.',
-      parsed.error.issues
-    );
+    const formatted = formatZodError(parsed.error);
+    throw new AuthServiceError(400, 'VALIDATION_ERROR', formatted.message, formatted.details);
   }
 
   const account = await AuthAccount.findById(userId);

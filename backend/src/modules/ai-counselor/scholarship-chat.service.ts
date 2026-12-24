@@ -469,9 +469,91 @@ interface LiveWebProgramRaw {
 interface LiveWebDiscoveryPayload {
   assistantMessage?: string;
   followUpQuestion?: string | null;
+  missingInfo?: string[];
+  clarifyingQuestion?: string | null;
+  needsClarification?: boolean;
   recommendedFilters?: RecommendedFilters;
   scholarships?: LiveWebScholarshipRaw[];
   programs?: LiveWebProgramRaw[];
+}
+
+function computeMissingSlots(
+  userMessage: string,
+  conversationHistory: ChatHistoryMessage[],
+  profileJson: Record<string, unknown>
+): { missingInfo: string[]; clarifyingQuestion: string | null; needsClarification: boolean } {
+  const combinedText = [
+    ...conversationHistory.filter((m) => m.role === 'user').map((m) => m.content),
+    userMessage
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const hasDegree =
+    Boolean(profileJson.targetLevel) ||
+    /\b(school|class 10|class 11|class 12|12th|\+2|ug|undergraduate|bachelor|b\.?tech|b\.?e|bsc|pg|postgraduate|master|m\.?tech|ms|mba|phd|doctoral)\b/i.test(
+      combinedText
+    );
+  const hasCountries =
+    (Array.isArray(profileJson.targetCountries) && profileJson.targetCountries.length > 0) ||
+    /\b(india|kerala|germany|japan|uk|united kingdom|usa|united states|canada|australia|poland|ireland|france|abroad)\b/i.test(
+      combinedText
+    );
+  const hasField =
+    Boolean(profileJson.stream) ||
+    /\b(cs|computer science|software|ai|ml|it|engineering|science|commerce|arts|business|management|mba|law|medicine|medical|biotech|stem)\b/i.test(
+      combinedText
+    );
+
+  const missing: string[] = [];
+  if (!hasDegree) missing.push('educationLevel');
+  if (!hasCountries) missing.push('targetCountry');
+  if (!hasField) missing.push('fieldOfStudy');
+  if (
+    typeof profileJson.familyIncome !== 'number' &&
+    !/\b(income|lakh|lakhs|ctc|salary|ews|bpl)\b/i.test(combinedText)
+  ) {
+    missing.push('annualIncome');
+  }
+  if (
+    !/\b(general|obc|sc|st|minority|ews|open category|reservation)\b/i.test(combinedText)
+  ) {
+    missing.push('category');
+  }
+  if (typeof profileJson.academicPercentage !== 'number') {
+    missing.push('academicPercentage');
+  }
+  if (!/\b(exam|no exam|without exam|ielts|toefl|sat|gre|gate|cuet)\b/i.test(combinedText)) {
+    missing.push('examPreference');
+  }
+
+  const needsClarification = !hasDegree || !hasCountries;
+  const topMissing = missing.slice(0, 2);
+  let clarifyingQuestion: string | null = null;
+  if (!hasDegree && !hasCountries) {
+    clarifyingQuestion =
+      'Before I narrow down scholarships, what degree/education level (e.g., Class 12/UG, Masters, PhD) and destination country (e.g., India, Germany, Japan) are you targeting?';
+  } else if (!hasDegree) {
+    clarifyingQuestion =
+      'Which education or degree level are you applying for (e.g., School, Bachelors/UG, Masters/PG, PhD)?';
+  } else if (!hasCountries) {
+    clarifyingQuestion =
+      'Which destination country (e.g., India, Germany, Japan, UK, USA) are you targeting?';
+  } else if (topMissing.includes('annualIncome') && topMissing.includes('category')) {
+    clarifyingQuestion =
+      'To unlock need-based and category scholarships, what is your approximate annual family income and category (e.g., General, OBC, SC/ST, Minority)?';
+  } else if (topMissing.includes('annualIncome')) {
+    clarifyingQuestion =
+      'What is your approximate annual family income so I can filter income-capped scholarships accurately?';
+  } else if (topMissing.includes('academicPercentage')) {
+    clarifyingQuestion =
+      'What is your latest academic percentage or GPA so I can check merit eligibility?';
+  } else if (topMissing.includes('examPreference')) {
+    clarifyingQuestion =
+      'Are you open to scholarship entrance/language tests (like IELTS, GRE, or MEXT), or do you prefer no-exam scholarships?';
+  }
+
+  return { missingInfo: topMissing, clarifyingQuestion, needsClarification };
 }
 
 function sanitizeLiveDeadline(raw?: string): string {
@@ -828,6 +910,9 @@ export async function discoverLiveWebResults(
   result: {
     assistantMessage: string;
     followUpQuestion: string | null;
+    missingInfo: string[];
+    clarifyingQuestion: string | null;
+    needsClarification: boolean;
     recommendedFilters?: RecommendedFilters;
     matches: OpportunityMatchResult[];
     closeMatches: OpportunityMatchResult[];
@@ -869,20 +954,25 @@ export async function discoverLiveWebResults(
       uploadedDocuments: profileJson.uploadedDocuments
     })}`,
     `Genius Test Strengths: ${JSON.stringify(assessmentResult?.topStrengths ?? [])}`,
-    `INSTRUCTIONS:
-1. Answer the student's exact question conversationally and concisely. If they are asking a follow-up about an earlier scholarship (e.g. "which fits best?", "tell me the deadline and documents for the top one"), directly answer using the conversation history—do NOT force unrelated new cards if they only asked for advice/details.
-2. NEVER fabricate or return stale/past deadlines (any date before ${todayIso}). If a verified current/upcoming deadline is unknown, set deadline to "Check official portal for current cycle".
-3. Populate "recommendedFilters" based on the student's preferences so our full directory grid can show all matching results.
-4. Use Google Search to find REAL, currently active ${
+    `INSTRUCTIONS (STRICT CLARIFY-FIRST & NO-ASSUMPTION GUARDRAILS):
+1. NEVER assume, infer, guess, or carry over unstated values for state, degree/educationLevel, fieldOfStudy, marks, familyIncome, category, country, or examPreference. Leave unstated fields null/empty in recommendedFilters.
+2. ASK BEFORE ASSUMING: Whenever required details are missing or vague (e.g., "I want a scholarship" or "CS scholarship" with no level/country/income), set "needsClarification": true, populate "missingInfo" with the 1-2 highest-impact unstated fields (from: "educationLevel", "fieldOfStudy", "state", "annualIncome", "category", "targetCountry", "examPreference", "academicPercentage"), and write a clear "clarifyingQuestion" asking the user to provide them.
+3. CONTINUE GUIDING AFTER ANSWERS: Even when returning initial matches, if annualIncome, category, or examPreference would unlock more scholarships, include a brief follow-up in "clarifyingQuestion" and list those slots in "missingInfo".
+4. Answer the student's exact question conversationally and concisely using the conversation history.
+5. NEVER fabricate or return stale/past deadlines (any date before ${todayIso}). Ground every deadline, amount, and document in verified records or Google Search; if a current/upcoming deadline is unavailable, set deadline to "Check official portal for current cycle".
+6. Use Google Search to find REAL, currently active ${
       intent === 'ADMISSIONS'
         ? 'university/college programs'
         : intent === 'BOTH'
         ? 'scholarships AND university programs'
         : 'scholarships/grants/fellowships'
-    } when discovery is requested. Return ONLY valid JSON (no markdown fences):
+    } when enough context exists. Return ONLY valid JSON (no markdown fences):
 {
   "assistantMessage": "Concise, helpful conversational reply answering the student's exact question",
   "followUpQuestion": ${defaultFollowUp ? JSON.stringify(defaultFollowUp) : 'null'},
+  "needsClarification": false,
+  "missingInfo": ["annualIncome", "category"],
+  "clarifyingQuestion": "One concise follow-up question asking for the missing details, or null if profile is complete",
   "recommendedFilters": { "degree": "UG|PG|MBA|PHD or empty", "field": "Computer Science|Engineering|Business & Management|Law|Healthcare & Life Sciences or empty", "country": "Country or empty", "examRequired": "true|false or empty", "fundingType": "full|partial|tuition or empty" },
   "scholarships": ${
     intent === 'ADMISSIONS'
@@ -979,7 +1069,7 @@ export async function discoverLiveWebResults(
       (intent === 'BOTH' && (evaluatedScholarships.length > 0 || matchedPrograms.length > 0));
 
     const hasConversationalAnswer =
-      conversationHistory.length > 0 &&
+      (conversationHistory.length > 0 || data.needsClarification === true) &&
       typeof data.assistantMessage === 'string' &&
       data.assistantMessage.trim().length > 10;
 
@@ -1022,10 +1112,27 @@ export async function discoverLiveWebResults(
       ...(data.recommendedFilters ?? {})
     };
 
+    const computedSlots = computeMissingSlots(userMessage, conversationHistory, profileJson);
+    const missingInfo =
+      Array.isArray(data.missingInfo) && data.missingInfo.length > 0
+        ? data.missingInfo.slice(0, 3)
+        : computedSlots.missingInfo;
+    const clarifyingQuestion =
+      data.clarifyingQuestion !== undefined
+        ? data.clarifyingQuestion
+        : computedSlots.clarifyingQuestion;
+    const needsClarification =
+      typeof data.needsClarification === 'boolean'
+        ? data.needsClarification
+        : computedSlots.needsClarification;
+
     return {
       result: {
         assistantMessage,
         followUpQuestion,
+        missingInfo,
+        clarifyingQuestion,
+        needsClarification,
         recommendedFilters,
         matches,
         closeMatches,
@@ -1066,6 +1173,9 @@ export async function runScholarshipChat(
           matchedPrograms: [],
           followUpQuestion:
             'Could you type your education level, country preference, and whether you are looking for scholarships or admissions?',
+          missingInfo: [],
+          clarifyingQuestion: null,
+          needsClarification: false,
           requiresParentalConsent: false,
           aiMode: 'rule-fallback',
           aiFallbackReason: disableLive
@@ -1099,6 +1209,9 @@ export async function runScholarshipChat(
             matchedPrograms: [],
             followUpQuestion:
               'Could you type what scholarship or university program you are looking for?',
+            missingInfo: [],
+            clarifyingQuestion: null,
+            needsClarification: false,
             requiresParentalConsent: false,
             aiMode: 'rule-fallback',
             aiFallbackReason: sanitizeApiErrorMessage(
@@ -1173,6 +1286,9 @@ export async function runScholarshipChat(
       matchedPrograms:
         intent === 'SCHOLARSHIPS' ? [] : liveWebResult.matchedPrograms,
       followUpQuestion: liveWebResult.followUpQuestion,
+      missingInfo: liveWebResult.missingInfo,
+      clarifyingQuestion: liveWebResult.clarifyingQuestion,
+      needsClarification: liveWebResult.needsClarification,
       requiresParentalConsent: updatedBundle.requiresParentalConsent,
       aiMode: 'gemini',
       aiFallbackReason: null,
@@ -1251,6 +1367,12 @@ export async function runScholarshipChat(
     targetCountriesList
   );
 
+  const fallbackSlots = computeMissingSlots(
+    effectiveMessage,
+    input.conversationHistory ?? [],
+    profileJson
+  );
+
   return {
     assistantMessage,
     transcribedText,
@@ -1261,6 +1383,9 @@ export async function runScholarshipChat(
     closeMatches,
     matchedPrograms,
     followUpQuestion: defaultFollowUp,
+    missingInfo: fallbackSlots.missingInfo,
+    clarifyingQuestion: fallbackSlots.clarifyingQuestion,
+    needsClarification: fallbackSlots.needsClarification,
     requiresParentalConsent: updatedBundle.requiresParentalConsent,
     aiMode: 'rule-fallback',
     aiFallbackReason: fallbackReason,
