@@ -7,6 +7,8 @@ import {
   Bot,
   BookOpen,
   Briefcase,
+  Compass,
+  Users,
   Settings,
   HelpCircle,
   DatabaseZap
@@ -93,6 +95,30 @@ export const NAVIGATION_ITEMS: NavItemConfig[] = [
     description: 'Ongoing admissions, onboarding, visa checklist & accommodation',
     icon: Briefcase,
     category: 'admissions'
+  },
+
+  // Counselling
+  {
+    id: 'counselling-ai',
+    label: 'AI Counselling',
+    description: 'Instant 5-step intake & AI analytics report',
+    icon: Sparkles,
+    badge: 'Instant',
+    category: 'counselling'
+  },
+  {
+    id: 'counselling-expert',
+    label: 'Expert Counselling',
+    description: '1-on-1 specialist booking & post-session readiness report',
+    icon: Users,
+    category: 'counselling'
+  },
+  {
+    id: 'counselling-career',
+    label: 'Career Guidance',
+    description: 'Aptitude & interest quiz with career & salary analytics',
+    icon: Compass,
+    category: 'counselling'
   },
 
   // System

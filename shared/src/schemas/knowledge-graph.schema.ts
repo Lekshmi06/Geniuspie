@@ -209,6 +209,31 @@ export const createUniversityProgramSchema = z.object({
     .nullable()
     .optional(),
   qsRanking: z.union([z.number(), z.string()]).nullable().optional(),
+  nirfRank: z.number().nullable().optional(),
+  overallRank: z.union([z.string(), z.number()]).nullable().optional(),
+  courseRank: z.string().trim().nullable().optional(),
+  institutionType: z.string().trim().nullable().optional(),
+  accreditationLabel: z.string().trim().nullable().optional(),
+  naacGrade: z.string().trim().nullable().optional(),
+  hostelAvailable: z.boolean().nullable().optional(),
+  stream: z.string().trim().nullable().optional(),
+  placementStats: z
+    .object({
+      avgPackage: z.string().trim().optional(),
+      placementRate: z.string().trim().optional(),
+      topRecruiters: z.array(z.string()).optional()
+    })
+    .nullable()
+    .optional(),
+  meritVsManagement: z
+    .object({
+      meritFee: z.string().trim().optional(),
+      managementFee: z.string().trim().optional(),
+      entranceExam: z.string().trim().optional()
+    })
+    .nullable()
+    .optional(),
+  scholarshipOdds: z.enum(['High', 'Medium', 'Low']).nullable().optional(),
   acceptanceRate: z.string().trim().nullable().optional(),
   estimatedLivingCost: z
     .object({

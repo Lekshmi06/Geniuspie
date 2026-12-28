@@ -3,8 +3,10 @@ import {
   createApplicationTrackerSchema,
   trackerStatusSchema,
   TrackerItemType,
-  TrackerStatus
+  TrackerStatus,
+  ValidationErrorDetail
 } from '@geniuspie/shared';
+import { formatZodError } from '../questions/response.helper';
 import { ApplicationTracker, IApplicationTrackerDocument } from './application-tracker.model';
 import { Opportunity } from './opportunity.model';
 import { UniversityProgram } from './university-program.model';
@@ -20,9 +22,11 @@ export class TrackerNotFoundError extends Error {
 
 export class TrackerValidationError extends Error {
   public readonly code = 'VALIDATION_ERROR';
-  constructor(message: string) {
+  public readonly details: ValidationErrorDetail[];
+  constructor(message: string, details: ValidationErrorDetail[] = []) {
     super(message);
     this.name = 'TrackerValidationError';
+    this.details = details;
   }
 }
 
@@ -78,7 +82,8 @@ export async function createOrGetTrackerItem(
     userId
   });
   if (!parsed.success) {
-    throw new TrackerValidationError(parsed.error.issues.map((i) => i.message).join('; '));
+    const formatted = formatZodError(parsed.error);
+    throw new TrackerValidationError(formatted.message, formatted.details);
   }
 
   const { itemType, opportunityId, programId, status, notes } = parsed.data;
@@ -133,6 +138,7 @@ export async function createOrGetTrackerItem(
     input.programData &&
     typeof input.programData.programName === 'string'
   ) {
+    const pd = input.programData;
     const pCode = programId.toUpperCase();
     await UniversityProgram.findOneAndUpdate(
       { programCode: pCode },
@@ -140,27 +146,59 @@ export async function createOrGetTrackerItem(
         $setOnInsert: {
           schemaVersion: 1,
           programCode: pCode,
-          source: String(input.programData.source || 'LIVE_WEB_GROUNDED'),
+          source: String(pd.source || 'LIVE_WEB_GROUNDED'),
           lastVerifiedAt: new Date(),
           status: 'ACTIVE',
-          universityName: String(input.programData.universityName || 'University'),
-          programName: input.programData.programName,
-          country: String(input.programData.country || 'Global'),
-          state: input.programData.state,
-          degreeLevel: input.programData.degreeLevel || 'UG',
-          nriQuotaAvailable: Boolean(input.programData.nriQuotaAvailable),
-          intakeMonths: Array.isArray(input.programData.intakeMonths)
-            ? input.programData.intakeMonths
-            : ['September'],
-          tuitionFee: input.programData.tuitionFee || {
+          universityName: String(pd.universityName || 'University'),
+          programName: pd.programName,
+          country: String(pd.country || 'Global'),
+          state: pd.state,
+          degreeLevel: pd.degreeLevel || 'UG',
+          nriQuotaAvailable: Boolean(pd.nriQuotaAvailable),
+          intakeMonths: Array.isArray(pd.intakeMonths) ? pd.intakeMonths : ['September'],
+          tuitionFee: pd.tuitionFee || {
             amount: 0,
             currency: 'USD',
             period: 'per_year'
           },
-          applicationUrl: input.programData.applicationUrl,
-          eligibilityCriteria: [],
-          examRequirements: [],
-          documentRequirements: []
+          ...(pd.duration !== undefined ? { duration: pd.duration } : {}),
+          ...(pd.studyMode !== undefined ? { studyMode: pd.studyMode } : {}),
+          ...(pd.languageOfInstruction !== undefined
+            ? { languageOfInstruction: pd.languageOfInstruction }
+            : {}),
+          ...(pd.applicationFee !== undefined ? { applicationFee: pd.applicationFee } : {}),
+          ...(pd.qsRanking !== undefined ? { qsRanking: pd.qsRanking } : {}),
+          ...(pd.nirfRank !== undefined ? { nirfRank: pd.nirfRank } : {}),
+          ...(pd.overallRank !== undefined ? { overallRank: pd.overallRank } : {}),
+          ...(pd.courseRank !== undefined ? { courseRank: pd.courseRank } : {}),
+          ...(pd.institutionType !== undefined ? { institutionType: pd.institutionType } : {}),
+          ...(pd.accreditationLabel !== undefined
+            ? { accreditationLabel: pd.accreditationLabel }
+            : {}),
+          ...(pd.naacGrade !== undefined ? { naacGrade: pd.naacGrade } : {}),
+          ...(pd.hostelAvailable !== undefined ? { hostelAvailable: pd.hostelAvailable } : {}),
+          ...(pd.stream !== undefined ? { stream: pd.stream } : {}),
+          ...(pd.placementStats !== undefined ? { placementStats: pd.placementStats } : {}),
+          ...(pd.meritVsManagement !== undefined
+            ? { meritVsManagement: pd.meritVsManagement }
+            : {}),
+          ...(pd.scholarshipOdds !== undefined ? { scholarshipOdds: pd.scholarshipOdds } : {}),
+          ...(pd.acceptanceRate !== undefined ? { acceptanceRate: pd.acceptanceRate } : {}),
+          ...(pd.estimatedLivingCost !== undefined
+            ? { estimatedLivingCost: pd.estimatedLivingCost }
+            : {}),
+          ...(pd.postStudyWorkVisa !== undefined
+            ? { postStudyWorkVisa: pd.postStudyWorkVisa }
+            : {}),
+          ...(pd.scholarshipsAvailable !== undefined
+            ? { scholarshipsAvailable: Boolean(pd.scholarshipsAvailable) }
+            : {}),
+          ...(pd.officialUrl !== undefined ? { officialUrl: pd.officialUrl } : {}),
+          ...(pd.deadline !== undefined ? { deadline: pd.deadline } : {}),
+          applicationUrl: pd.applicationUrl,
+          eligibilityCriteria: Array.isArray(pd.eligibilityCriteria) ? pd.eligibilityCriteria : [],
+          examRequirements: Array.isArray(pd.examRequirements) ? pd.examRequirements : [],
+          documentRequirements: Array.isArray(pd.documentRequirements) ? pd.documentRequirements : []
         }
       },
       { upsert: true }
@@ -300,7 +338,10 @@ export async function updateTrackerStatus(
 
   const parsedStatus = trackerStatusSchema.safeParse(newStatus);
   if (!parsedStatus.success) {
-    throw new TrackerValidationError(`Invalid tracker status: "${newStatus}"`);
+    const issueMsg = parsedStatus.error.issues[0]?.message || `Invalid tracker status: "${newStatus}"`;
+    throw new TrackerValidationError(`status: ${issueMsg}`, [
+      { field: 'status', message: issueMsg }
+    ]);
   }
 
   const tracker = await ApplicationTracker.findOne({ _id: trackerId, userId });

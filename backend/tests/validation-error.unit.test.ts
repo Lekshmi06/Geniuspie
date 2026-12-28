@@ -3,6 +3,7 @@ import http from 'http';
 import { registerSchema } from '@geniuspie/shared';
 import { createApp } from '../src/app';
 import { formatZodError } from '../src/modules/questions/response.helper';
+import { refreshLiveProgramHandler } from '../src/modules/matching/matching.controller';
 
 process.env.NODE_ENV = 'test';
 
@@ -96,6 +97,46 @@ async function run() {
       `Expected login error message to include identifier and password, got "${resLogin.body.error?.message}"`
     );
     console.log('  [PASS] POST /api/v1/auth/login returns field-prefixed error for invalid fields');
+
+    // 5. POST /api/v1/admissions/programs/live/refresh requires auth
+    const resRefreshUnauth = await postJson(baseUrl, '/api/v1/admissions/programs/live/refresh', {});
+    assert.strictEqual(resRefreshUnauth.status, 401);
+    console.log('  [PASS] POST /api/v1/admissions/programs/live/refresh rejects unauthenticated requests (401)');
+
+    // 6. refreshLiveProgramHandler returns field-prefixed VALIDATION_ERROR for missing required fields
+    let capturedStatus = 0;
+    let capturedPayload: {
+      success?: boolean;
+      error?: { code?: string; message?: string; details?: Array<{ field: string; message: string }> };
+    } = {};
+    const mockRes = {
+      status(code: number) {
+        capturedStatus = code;
+        return this;
+      },
+      json(payload: typeof capturedPayload) {
+        capturedPayload = payload;
+        return this;
+      }
+    };
+    await refreshLiveProgramHandler(
+      { body: { universityName: '', programName: '', country: '' } } as never,
+      mockRes as never
+    );
+    assert.strictEqual(capturedStatus, 400);
+    assert.strictEqual(capturedPayload.success, false);
+    assert.strictEqual(capturedPayload.error?.code, 'VALIDATION_ERROR');
+    assert.ok(
+      String(capturedPayload.error?.message).includes('universityName') &&
+        String(capturedPayload.error?.message).includes('programName') &&
+        String(capturedPayload.error?.message).includes('country'),
+      `Expected refresh validation message to include universityName, programName, and country, got "${capturedPayload.error?.message}"`
+    );
+    assert.ok(
+      Array.isArray(capturedPayload.error?.details) && capturedPayload.error.details.length >= 3,
+      'Expected details array with >= 3 field entries'
+    );
+    console.log('  [PASS] refreshLiveProgramHandler returns field-prefixed VALIDATION_ERROR & details');
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve()))

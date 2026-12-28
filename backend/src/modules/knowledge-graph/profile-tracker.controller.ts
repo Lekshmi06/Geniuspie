@@ -59,7 +59,11 @@ export async function putMyProfileHandler(req: Request, res: Response): Promise<
     });
   } catch (err) {
     if (err instanceof ProfileValidationError) {
-      sendApiResponse(res, 400, null, { code: err.code, message: err.message });
+      sendApiResponse(res, 400, null, {
+        code: err.code,
+        message: err.message,
+        ...(err.details.length > 0 ? { details: err.details } : {})
+      });
       return;
     }
     const msg = err instanceof Error ? err.message : 'Failed to update student profile.';
@@ -88,7 +92,11 @@ export async function createTrackerHandler(req: Request, res: Response): Promise
     sendApiResponse(res, 201, { item: item.toJSON() });
   } catch (err) {
     if (err instanceof TrackerValidationError) {
-      sendApiResponse(res, 400, null, { code: err.code, message: err.message });
+      sendApiResponse(res, 400, null, {
+        code: err.code,
+        message: err.message,
+        ...(err.details.length > 0 ? { details: err.details } : {})
+      });
       return;
     }
     const msg = err instanceof Error ? err.message : 'Failed to create tracker item.';
@@ -118,7 +126,11 @@ export async function updateTrackerStatusHandler(req: Request, res: Response): P
       return;
     }
     if (err instanceof TrackerValidationError) {
-      sendApiResponse(res, 400, null, { code: err.code, message: err.message });
+      sendApiResponse(res, 400, null, {
+        code: err.code,
+        message: err.message,
+        ...(err.details.length > 0 ? { details: err.details } : {})
+      });
       return;
     }
     const msg = err instanceof Error ? err.message : 'Failed to update tracker status.';

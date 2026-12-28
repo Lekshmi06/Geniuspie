@@ -35,6 +35,25 @@ export interface IUniversityProgramDocument extends Document {
   languageOfInstruction?: string | null;
   applicationFee?: { amount: number; currency: string } | null;
   qsRanking?: number | string | null;
+  nirfRank?: number | null;
+  overallRank?: string | number | null;
+  courseRank?: string | null;
+  institutionType?: string | null;
+  accreditationLabel?: string | null;
+  naacGrade?: string | null;
+  hostelAvailable?: boolean | null;
+  stream?: string | null;
+  placementStats?: {
+    avgPackage?: string;
+    placementRate?: string;
+    topRecruiters?: string[];
+  } | null;
+  meritVsManagement?: {
+    meritFee?: string;
+    managementFee?: string;
+    entranceExam?: string;
+  } | null;
+  scholarshipOdds?: 'High' | 'Medium' | 'Low' | null;
   acceptanceRate?: string | null;
   estimatedLivingCost?: { amount: number; currency: string; period: string } | null;
   postStudyWorkVisa?: string | null;
@@ -101,6 +120,21 @@ const universityProgramSchema = new Schema<IUniversityProgramDocument>(
     languageOfInstruction: { type: String, trim: true, default: null },
     applicationFee: { type: Schema.Types.Mixed, default: null },
     qsRanking: { type: Schema.Types.Mixed, default: null },
+    nirfRank: { type: Number, default: null },
+    overallRank: { type: Schema.Types.Mixed, default: null },
+    courseRank: { type: String, trim: true, default: null },
+    institutionType: { type: String, trim: true, default: null },
+    accreditationLabel: { type: String, trim: true, default: null },
+    naacGrade: { type: String, trim: true, default: null },
+    hostelAvailable: { type: Boolean, default: null },
+    stream: { type: String, trim: true, default: null },
+    placementStats: { type: Schema.Types.Mixed, default: null },
+    meritVsManagement: { type: Schema.Types.Mixed, default: null },
+    scholarshipOdds: {
+      type: String,
+      enum: ['High', 'Medium', 'Low'],
+      default: null
+    },
     acceptanceRate: { type: String, trim: true, default: null },
     estimatedLivingCost: { type: Schema.Types.Mixed, default: null },
     postStudyWorkVisa: { type: String, trim: true, default: null },

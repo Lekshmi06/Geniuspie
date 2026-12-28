@@ -5,10 +5,16 @@ import { NavItemKey } from '../types/navigation';
 import { AiCounselorView, CounselorResultsSyncPayload } from './AiCounselorView';
 import { AdmissionsView } from './AdmissionsView';
 import { TrackerView } from './TrackerView';
+import { AdmissionsFunnelSection } from '../components/admissions/AdmissionsFunnelSection';
+
+import { AdmissionsPortalView } from './AdmissionsPortalView';
+import type { PortalAdmissionScope } from '../utils/admissionsMappers';
 
 interface AdmissionsHubViewProps {
   onNavigate: (view: NavItemKey) => void;
   initialSearch?: string;
+  initialScope?: PortalAdmissionScope;
+  onScopeChange?: (scope: PortalAdmissionScope) => void;
   onSelectProgram?: (program: UniversityProgramDTO) => void;
   onSelectProgramCode?: (code: string, snapshot?: UniversityProgramDTO | null) => void;
   onCheckScholarships?: (country?: string, degreeLevel?: string) => void;
@@ -17,6 +23,8 @@ interface AdmissionsHubViewProps {
 export const AdmissionsHubView: React.FC<AdmissionsHubViewProps> = ({
   onNavigate,
   initialSearch,
+  initialScope,
+  onScopeChange,
   onSelectProgram,
   onSelectProgramCode,
   onCheckScholarships
@@ -90,7 +98,22 @@ export const AdmissionsHubView: React.FC<AdmissionsHubViewProps> = ({
         />
       </section>
 
-      {/* 2. Middle: Admission Recommendations */}
+      {/* 2. Stitch Admissions Portal: Domestic (India) & Abroad Admission */}
+      <section id="admissions-portal" className="scroll-mt-20">
+        <AdmissionsPortalView
+          initialScope={initialScope}
+          onScopeChange={onScopeChange}
+          onNavigate={onNavigate}
+          onSelectProgram={onSelectProgram}
+        />
+      </section>
+
+      {/* 3. Decision Funnel: Domestic (Kerala / Outside Kerala) vs. Abroad */}
+      <section id="admissions-funnel" className="scroll-mt-20">
+        <AdmissionsFunnelSection onSelectProgram={onSelectProgram} />
+      </section>
+
+      {/* 4. Middle: Admission Recommendations */}
       <section id="admission-recommendations" className="scroll-mt-20 pt-2 border-t border-slate-200/80">
         <AdmissionsView
           compactHeader

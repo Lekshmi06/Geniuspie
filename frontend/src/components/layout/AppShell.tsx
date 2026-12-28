@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type {
   HealthCheckResponse,
   OpportunityDTO,
@@ -20,6 +20,7 @@ import { TrackerView } from '../../views/TrackerView';
 import { AiCounselorView } from '../../views/AiCounselorView';
 import { LearnPracticeView } from '../../views/LearnPracticeView';
 import { ConciergeView } from '../../views/ConciergeView';
+import { ConsultationView } from '../../views/ConsultationView';
 import { ProfileSettingsView } from '../../views/ProfileSettingsView';
 import { HelpSupportView } from '../../views/HelpSupportView';
 import { AdminIngestionView } from '../../views/AdminIngestionView';
@@ -38,6 +39,17 @@ export const AppShell: React.FC = () => {
   const [eligibleCount, setEligibleCount] = useState<number | undefined>(undefined);
   const [globalSearch, setGlobalSearch] = useState<string>('');
   const [lmsExamTag, setLmsExamTag] = useState<string | undefined>(undefined);
+  const [admissionsScope, setAdmissionsScope] = useState<'DOMESTIC' | 'ABROAD'>('DOMESTIC');
+  const mainRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo(0, 0);
+    }
+  }, [activeView]);
   const [selectedScholarship, setSelectedScholarship] = useState<{
     idOrCode: string;
     preview?: OpportunityDTO | null;
@@ -240,6 +252,8 @@ export const AppShell: React.FC = () => {
           <AdmissionsHubView
             onNavigate={(view) => setActiveView(view)}
             initialSearch={globalSearch}
+            initialScope={admissionsScope}
+            onScopeChange={setAdmissionsScope}
             onSelectProgram={(prog) =>
               setSelectedProgram({ idOrCode: prog.programCode || prog.id, preview: prog })
             }
@@ -282,6 +296,30 @@ export const AppShell: React.FC = () => {
         );
       case 'concierge':
         return <ConciergeView />;
+      case 'counselling-ai':
+        return (
+          <ConsultationView
+            key="counselling-ai"
+            initialMode="ai"
+            onNavigate={(view) => setActiveView(view)}
+          />
+        );
+      case 'counselling-expert':
+        return (
+          <ConsultationView
+            key="counselling-expert"
+            initialMode="expert"
+            onNavigate={(view) => setActiveView(view)}
+          />
+        );
+      case 'counselling-career':
+        return (
+          <ConsultationView
+            key="counselling-career"
+            initialMode="career"
+            onNavigate={(view) => setActiveView(view)}
+          />
+        );
       case 'profile':
         return <ProfileSettingsView />;
       case 'help-support':
@@ -332,6 +370,13 @@ export const AppShell: React.FC = () => {
         candidateName={candidateName}
         candidateSubtitle={candidateSubtitle}
         userRole={user?.role}
+        admissionsScope={admissionsScope}
+        onSelectAdmissionsScope={(scope) => {
+          setSelectedScholarship(null);
+          setSelectedProgram(null);
+          setAdmissionsScope(scope);
+          setActiveView('admissions');
+        }}
       />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-screen">
@@ -343,7 +388,7 @@ export const AppShell: React.FC = () => {
           onQuickNavigateScholarships={() => setActiveView('career-scholarships')}
         />
 
-        <main className="flex-1 p-4 lg:p-8 overflow-y-auto">
+        <main ref={mainRef} className="flex-1 p-4 lg:p-8 overflow-y-auto">
           {renderActiveView()}
         </main>
       </div>

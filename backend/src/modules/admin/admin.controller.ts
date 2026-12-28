@@ -70,7 +70,10 @@ export async function promoteStagingHandler(req: RequestWithActor, res: Response
     const result = await promoteStagingOpportunity(stagingId, verifiedBy, overrides);
     sendApiResponse(res, 200, {
       staging: result.staging.toJSON(),
-      opportunity: result.opportunity.toJSON()
+      ...(result.opportunity ? { opportunity: result.opportunity.toJSON() } : {}),
+      ...(result.universityProgram
+        ? { universityProgram: result.universityProgram.toJSON() }
+        : {})
     });
   } catch (err) {
     if (err instanceof StagingNotFoundError) {

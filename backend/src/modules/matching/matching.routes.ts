@@ -5,7 +5,8 @@ import {
   listAdmissionsProgramsHandler,
   getOpportunityByIdHandler,
   refreshLiveOpportunityHandler,
-  getAdmissionProgramByIdHandler
+  getAdmissionProgramByIdHandler,
+  refreshLiveProgramHandler
 } from './matching.controller';
 
 export const opportunitiesMatchRouter = Router();
@@ -15,4 +16,5 @@ opportunitiesMatchRouter.get('/:id', getOpportunityByIdHandler);
 
 export const admissionsRouter = Router();
 admissionsRouter.get('/programs', listAdmissionsProgramsHandler);
+admissionsRouter.post('/programs/live/refresh', requireAuth, refreshLiveProgramHandler);
 admissionsRouter.get('/programs/:id', getAdmissionProgramByIdHandler);

@@ -11,6 +11,9 @@ export type NavItemKey =
   | 'admissions-tracker'
   | 'admissions-ai-counselor'
   | 'concierge'
+  | 'counselling-ai'
+  | 'counselling-expert'
+  | 'counselling-career'
   | 'profile'
   | 'help-support'
   | 'admin-data-ops';
@@ -20,6 +23,7 @@ export type NavCategoryKey =
   | 'genius-test'
   | 'discover-apply'
   | 'admissions'
+  | 'counselling'
   | 'system';
 
 export interface NavItemConfig {

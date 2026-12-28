@@ -1,10 +1,12 @@
 import { Types } from 'mongoose';
 import { Request, Response } from 'express';
-import type { OpportunityMatchResult, UniversityProgramDTO } from '@geniuspie/shared';
-import { sendApiResponse } from '../questions/response.helper';
+import { z } from 'zod';
+import type { OpportunityLevel, OpportunityMatchResult, UniversityProgramDTO } from '@geniuspie/shared';
+import { formatZodError, sendApiResponse } from '../questions/response.helper';
 import {
   Opportunity,
   UniversityProgram,
+  RawOpportunityStaging,
   getStudentProfileWithResult,
   resolveCandidateUserId,
   updateTrackerOpportunitySnapshot
@@ -653,6 +655,249 @@ export async function getAdmissionProgramByIdHandler(
     sendApiResponse(res, 200, { program: doc.toJSON() });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Failed to load university program details.';
+    sendApiResponse(res, 500, null, { code: 'INTERNAL_ERROR', message: msg });
+  }
+}
+
+const refreshLiveProgramInputSchema = z.object({
+  programCode: z.string().trim().optional(),
+  universityName: z.string().trim().min(1, 'universityName is required'),
+  programName: z.string().trim().min(1, 'programName is required'),
+  country: z.string().trim().min(1, 'country is required'),
+  degreeLevel: z.string().trim().optional(),
+  officialUrl: z.string().trim().optional()
+});
+
+function normalizeRefreshDegreeLevel(raw?: string): OpportunityLevel {
+  const upper = (raw || 'UG').toUpperCase();
+  if (['SCHOOL', 'UG', 'PG', 'PHD', 'FELLOWSHIP'].includes(upper)) {
+    return upper as OpportunityLevel;
+  }
+  return 'UG';
+}
+
+export async function refreshLiveProgramHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const parsedInput = refreshLiveProgramInputSchema.safeParse(req.body ?? {});
+    if (!parsedInput.success) {
+      const formatted = formatZodError(parsedInput.error);
+      sendApiResponse(res, 400, null, {
+        code: 'VALIDATION_ERROR',
+        message: formatted.message,
+        details: formatted.details
+      });
+      return;
+    }
+
+    const { programCode, universityName, programName, country, degreeLevel, officialUrl } =
+      parsedInput.data;
+
+    const lastCheckedAt = new Date().toISOString();
+    const todayIso = lastCheckedAt.slice(0, 10);
+    const resolvedCode = (
+      programCode ||
+      `LIVE-UNI-${country.slice(0, 2)}-${universityName
+        .replace(/[^a-zA-Z0-9]+/g, '-')
+        .slice(0, 24)}`
+    )
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]+/g, '-');
+
+    let verifiedSourceUrl: string | null =
+      officialUrl && officialUrl.startsWith('http') ? officialUrl : null;
+
+    let refreshedFields: {
+      tuitionFee?: { amount?: number; currency?: string; period?: 'per_year' | 'per_semester' | 'total' };
+      deadline?: string | null;
+      qsRanking?: number | string | null;
+      nirfRank?: number | null;
+      overallRank?: string | number | null;
+      courseRank?: string | null;
+      estimatedLivingCost?: { amount?: number; currency?: string; period?: string } | null;
+      postStudyWorkVisa?: string | null;
+      duration?: string | null;
+      studyMode?: 'ON_CAMPUS' | 'HYBRID' | 'ONLINE' | null;
+      acceptanceRate?: string | null;
+      examRequirements?: Array<{ examName?: string; minScore?: string; isMandatory?: boolean }>;
+      verifiedSourceUrl?: string | null;
+    } = {};
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (apiKey && process.env.DISABLE_LIVE_GEMINI_WEB !== 'true') {
+      const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+      const client = new LiveGeminiClient(apiKey, modelName);
+      const prompt = [
+        `Current Date: ${todayIso}`,
+        `Verify the latest official admissions details for university program: "${programName}" at "${universityName}" in "${country}"${
+          degreeLevel ? ` (${degreeLevel})` : ''
+        }${officialUrl ? ` (Official URL: ${officialUrl})` : ''}.`,
+        `CRITICAL: Never guess or fabricate tuition fees, deadlines, rankings, or visa durations. Set any unverified field to null.`,
+        `Return ONLY valid JSON (no markdown fences):`,
+        `{ "tuitionFee": { "amount": 0, "currency": "USD/EUR/INR", "period": "per_year" }, "deadline": "YYYY-MM-DD or null", "qsRanking": null, "nirfRank": null, "overallRank": null, "courseRank": null, "estimatedLivingCost": { "amount": 0, "currency": "USD/EUR/INR", "period": "per_year" }, "postStudyWorkVisa": "string or null", "duration": "string or null", "studyMode": "ON_CAMPUS|HYBRID|ONLINE|null", "acceptanceRate": "string or null", "examRequirements": [{ "examName": "IELTS", "minScore": "6.5", "isMandatory": true }], "verifiedSourceUrl": "https://... or null" }`
+      ].join('\n');
+
+      const sysInstruction =
+        'Verify official university program tuition, deadline, rankings, living cost, PSW visa, and exam requirements. Return strictly valid JSON with null for any unverified field.';
+
+      try {
+        const grounded = await client.generateGroundedWebJson<typeof refreshedFields>(
+          prompt,
+          sysInstruction
+        );
+        refreshedFields = grounded.data ?? {};
+        if (!refreshedFields.verifiedSourceUrl && grounded.groundingUrls?.[0]) {
+          verifiedSourceUrl = grounded.groundingUrls[0];
+        }
+      } catch {
+        try {
+          const raw = await client.generateBatch(prompt, sysInstruction);
+          const cleaned = raw
+            .replace(/^```json\s*/i, '')
+            .replace(/^```\s*/i, '')
+            .replace(/```\s*$/i, '')
+            .trim();
+          refreshedFields = JSON.parse(cleaned) as typeof refreshedFields;
+        } catch {
+          refreshedFields = {};
+        }
+      }
+
+      if (
+        typeof refreshedFields.verifiedSourceUrl === 'string' &&
+        refreshedFields.verifiedSourceUrl.startsWith('http')
+      ) {
+        verifiedSourceUrl = refreshedFields.verifiedSourceUrl.trim();
+      }
+    }
+
+    const existingDoc = await UniversityProgram.findOne({ programCode: resolvedCode });
+    const existingJson = existingDoc
+      ? (existingDoc.toJSON() as unknown as UniversityProgramDTO)
+      : null;
+
+    const normalizedExams = Array.isArray(refreshedFields.examRequirements)
+      ? refreshedFields.examRequirements
+          .filter((e) => e && typeof e.examName === 'string' && e.examName.trim().length > 0)
+          .map((e) => ({
+            examName: String(e.examName).trim(),
+            minScore: e.minScore ? String(e.minScore).trim() : undefined,
+            isMandatory: e.isMandatory ?? true
+          }))
+      : existingJson?.examRequirements ?? [];
+
+    const refreshedTuition =
+      refreshedFields.tuitionFee && typeof refreshedFields.tuitionFee.amount === 'number'
+        ? {
+            amount: refreshedFields.tuitionFee.amount,
+            currency: refreshedFields.tuitionFee.currency || existingJson?.tuitionFee.currency || 'USD',
+            period: refreshedFields.tuitionFee.period || existingJson?.tuitionFee.period || 'per_year'
+          }
+        : existingJson?.tuitionFee ?? { amount: 0, currency: 'USD', period: 'per_year' as const };
+
+    const refreshedLiving =
+      refreshedFields.estimatedLivingCost &&
+      typeof refreshedFields.estimatedLivingCost.amount === 'number'
+        ? {
+            amount: refreshedFields.estimatedLivingCost.amount,
+            currency: refreshedFields.estimatedLivingCost.currency || refreshedTuition.currency,
+            period: refreshedFields.estimatedLivingCost.period || 'per_year'
+          }
+        : existingJson?.estimatedLivingCost ?? null;
+
+    const validStudyMode =
+      refreshedFields.studyMode &&
+      ['ON_CAMPUS', 'HYBRID', 'ONLINE'].includes(refreshedFields.studyMode)
+        ? refreshedFields.studyMode
+        : existingJson?.studyMode ?? null;
+
+    const programDto: UniversityProgramDTO = {
+      ...(existingJson ?? {}),
+      id: existingJson?.id || resolvedCode,
+      schemaVersion: 1,
+      programCode: resolvedCode,
+      source: existingJson?.source || 'LIVE_WEB_GROUNDED',
+      lastVerifiedAt: lastCheckedAt,
+      status: existingJson?.status || 'ACTIVE',
+      universityName,
+      programName,
+      country,
+      state: existingJson?.state,
+      degreeLevel: normalizeRefreshDegreeLevel(degreeLevel || existingJson?.degreeLevel),
+      nriQuotaAvailable: existingJson?.nriQuotaAvailable ?? false,
+      intakeMonths: existingJson?.intakeMonths ?? ['September'],
+      tuitionFee: refreshedTuition,
+      duration: refreshedFields.duration ?? existingJson?.duration ?? null,
+      studyMode: validStudyMode,
+      qsRanking: refreshedFields.qsRanking ?? existingJson?.qsRanking ?? null,
+      nirfRank:
+        typeof refreshedFields.nirfRank === 'number'
+          ? refreshedFields.nirfRank
+          : existingJson?.nirfRank ?? null,
+      overallRank: refreshedFields.overallRank ?? existingJson?.overallRank ?? null,
+      courseRank: refreshedFields.courseRank ?? existingJson?.courseRank ?? null,
+      estimatedLivingCost: refreshedLiving,
+      postStudyWorkVisa:
+        refreshedFields.postStudyWorkVisa ?? existingJson?.postStudyWorkVisa ?? null,
+      acceptanceRate: refreshedFields.acceptanceRate ?? existingJson?.acceptanceRate ?? null,
+      deadline:
+        (typeof refreshedFields.deadline === 'string' && refreshedFields.deadline.trim()) ||
+        existingJson?.deadline,
+      officialUrl: verifiedSourceUrl || existingJson?.officialUrl,
+      applicationUrl: verifiedSourceUrl || existingJson?.applicationUrl,
+      eligibilityCriteria: existingJson?.eligibilityCriteria ?? [],
+      examRequirements: normalizedExams,
+      documentRequirements: existingJson?.documentRequirements ?? [],
+      createdAt: existingJson?.createdAt || lastCheckedAt,
+      updatedAt: lastCheckedAt
+    };
+
+    if (existingDoc) {
+      await UniversityProgram.findOneAndUpdate(
+        { programCode: resolvedCode },
+        {
+          $set: {
+            lastVerifiedAt: new Date(lastCheckedAt),
+            tuitionFee: programDto.tuitionFee,
+            duration: programDto.duration,
+            studyMode: programDto.studyMode,
+            qsRanking: programDto.qsRanking,
+            nirfRank: programDto.nirfRank,
+            overallRank: programDto.overallRank,
+            courseRank: programDto.courseRank,
+            estimatedLivingCost: programDto.estimatedLivingCost,
+            postStudyWorkVisa: programDto.postStudyWorkVisa,
+            acceptanceRate: programDto.acceptanceRate,
+            examRequirements: programDto.examRequirements,
+            ...(programDto.deadline ? { deadline: programDto.deadline } : {}),
+            ...(verifiedSourceUrl
+              ? { officialUrl: verifiedSourceUrl, applicationUrl: verifiedSourceUrl }
+              : {})
+          }
+        }
+      ).catch(() => {});
+    }
+
+    await RawOpportunityStaging.findOneAndUpdate(
+      { 'extractedOpportunity.code': resolvedCode },
+      {
+        $set: {
+          'extractedOpportunity.deadline': programDto.deadline,
+          'extractedOpportunity.universityProgramMeta': programDto,
+          ...(verifiedSourceUrl ? { sourceUrl: verifiedSourceUrl } : {})
+        }
+      }
+    ).catch(() => {});
+
+    sendApiResponse(res, 200, {
+      program: programDto,
+      lastCheckedAt,
+      verifiedSourceUrl
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to refresh live university program.';
     sendApiResponse(res, 500, null, { code: 'INTERNAL_ERROR', message: msg });
   }
 }

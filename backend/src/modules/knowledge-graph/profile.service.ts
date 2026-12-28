@@ -1,14 +1,19 @@
-import { upsertStudentProfileSchema, UpsertStudentProfileInput } from '@geniuspie/shared';
+import {
+  upsertStudentProfileSchema,
+  UpsertStudentProfileInput,
+  ValidationErrorDetail
+} from '@geniuspie/shared';
+import { formatZodError } from '../questions/response.helper';
 import { StudentProfile, IStudentProfileDocument } from './student-profile.model';
 import { AssessmentResult, IAssessmentResultDocument } from '../results/result.model';
 
 export class ProfileValidationError extends Error {
   public readonly code = 'VALIDATION_ERROR';
-  public readonly issues: unknown[];
-  constructor(message: string, issues: unknown[] = []) {
+  public readonly details: ValidationErrorDetail[];
+  constructor(message: string, details: ValidationErrorDetail[] = []) {
     super(message);
     this.name = 'ProfileValidationError';
-    this.issues = issues;
+    this.details = details;
   }
 }
 
@@ -77,7 +82,8 @@ export async function upsertStudentProfile(
 
   const parsed = upsertStudentProfileSchema.safeParse(mergedPayload);
   if (!parsed.success) {
-    throw new ProfileValidationError('Invalid student profile payload.', parsed.error.issues);
+    const formatted = formatZodError(parsed.error);
+    throw new ProfileValidationError(formatted.message, formatted.details);
   }
 
   const profile = await StudentProfile.findOneAndUpdate(

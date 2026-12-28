@@ -13,6 +13,8 @@ interface SidebarProps {
   candidateName?: string;
   candidateSubtitle?: string;
   userRole?: string;
+  admissionsScope?: 'DOMESTIC' | 'ABROAD';
+  onSelectAdmissionsScope?: (scope: 'DOMESTIC' | 'ABROAD') => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -23,13 +25,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
   eligibleCount,
   candidateName = 'Alex Rivera',
   candidateSubtitle = 'Class 12 • Science',
-  userRole
+  userRole,
+  admissionsScope = 'DOMESTIC',
+  onSelectAdmissionsScope
 }) => {
   const categories: Array<{ key: NavCategoryKey; title: string }> = [
     { key: 'my-profile', title: 'My Profile' },
     { key: 'genius-test', title: 'Genius Test' },
     { key: 'discover-apply', title: 'Discover & Apply' },
     { key: 'admissions', title: 'Admissions' },
+    { key: 'counselling', title: 'Counselling' },
     { key: 'system', title: 'System' }
   ];
 
@@ -94,45 +99,82 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       item.id === 'career-scholarships' && typeof eligibleCount === 'number';
 
                     return (
-                      <button
-                        key={item.id}
-                        onClick={() => {
-                          onSelectView(item.id);
-                          onClose();
-                        }}
-                        className={`w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-sm transition-colors cursor-pointer ${
-                          isActive
-                            ? 'bg-indigo-50 text-indigo-700 font-medium'
-                            : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                        }`}
-                      >
-                        <div className="flex items-center space-x-3 truncate">
-                          <Icon
-                            className={`w-4 h-4 shrink-0 ${
-                              isActive ? 'text-indigo-600' : 'text-slate-400'
-                            }`}
-                          />
-                          <span className="truncate">{item.label}</span>
-                        </div>
-                        <div className="flex items-center space-x-1.5 shrink-0 ml-2">
-                          {item.hasLiveIndicator && (
-                            <span
-                              className="w-2 h-2 bg-green-500 rounded-full animate-pulse"
-                              title="AI Counselor Live"
+                      <div key={item.id} className="space-y-1">
+                        <button
+                          onClick={() => {
+                            onSelectView(item.id);
+                            onClose();
+                          }}
+                          className={`w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-sm transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-indigo-50 text-indigo-700 font-medium'
+                              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                          }`}
+                        >
+                          <div className="flex items-center space-x-3 truncate">
+                            <Icon
+                              className={`w-4 h-4 shrink-0 ${
+                                isActive ? 'text-indigo-600' : 'text-slate-400'
+                              }`}
                             />
-                          )}
-                          {showEligibleBadge && (
-                            <span className="bg-indigo-100 text-indigo-600 text-xs font-bold px-2 py-0.5 rounded-full">
-                              {eligibleCount}
-                            </span>
-                          )}
-                          {!showEligibleBadge && item.badge && (
-                            <span className="bg-slate-100 text-slate-600 text-[11px] font-semibold px-2 py-0.5 rounded-full">
-                              {item.badge}
-                            </span>
-                          )}
-                        </div>
-                      </button>
+                            <span className="truncate">{item.label}</span>
+                          </div>
+                          <div className="flex items-center space-x-1.5 shrink-0 ml-2">
+                            {item.hasLiveIndicator && (
+                              <span
+                                className="w-2 h-2 bg-green-500 rounded-full animate-pulse"
+                                title="AI Counselor Live"
+                              />
+                            )}
+                            {showEligibleBadge && (
+                              <span className="bg-indigo-100 text-indigo-600 text-xs font-bold px-2 py-0.5 rounded-full">
+                                {eligibleCount}
+                              </span>
+                            )}
+                            {!showEligibleBadge && item.badge && (
+                              <span className="bg-slate-100 text-slate-600 text-[11px] font-semibold px-2 py-0.5 rounded-full">
+                                {item.badge}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+
+                        {item.id === 'admissions' && (
+                          <div className="pl-9 pr-2 space-y-1">
+                            {(
+                              [
+                                { scope: 'DOMESTIC', label: 'Domestic Admission' },
+                                { scope: 'ABROAD', label: 'Abroad Admission' }
+                              ] as const
+                            ).map((sub) => {
+                              const subActive =
+                                activeView === 'admissions' && admissionsScope === sub.scope;
+                              return (
+                                <button
+                                  key={sub.scope}
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectAdmissionsScope?.(sub.scope);
+                                    onClose();
+                                  }}
+                                  className={`w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                                    subActive
+                                      ? 'bg-violet-50 text-violet-700 font-semibold'
+                                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                      subActive ? 'bg-violet-600' : 'bg-slate-300'
+                                    }`}
+                                  />
+                                  <span className="truncate">{sub.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
                 </div>

@@ -16,10 +16,11 @@ import {
   GraduationCap,
   Landmark,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   Square
 } from 'lucide-react';
-import { addToTracker, getAdmissionProgramById } from '../api/unified-os.api';
+import { addToTracker, getAdmissionProgramById, refreshLiveProgram } from '../api/unified-os.api';
 
 interface ProgramDetailViewProps {
   programIdOrCode: string;
@@ -50,6 +51,12 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
   const [savedToTracker, setSavedToTracker] = useState<boolean>(false);
   const [checkedDocs, setCheckedDocs] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
+  const [refreshingLive, setRefreshingLive] = useState<boolean>(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(() => {
+    const snap = initialProgram as unknown as Record<string, unknown> | null;
+    return typeof snap?.lastCheckedAt === 'string' ? snap.lastCheckedAt : null;
+  });
 
   useEffect(() => {
     let active = true;
@@ -131,6 +138,38 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
     }
   };
 
+  const handleRefreshLive = async () => {
+    if (!program || refreshingLive) return;
+    setRefreshingLive(true);
+    setRefreshError(null);
+    try {
+      const refreshed = await refreshLiveProgram({
+        programCode: program.programCode,
+        universityName: program.universityName,
+        programName: program.programName,
+        country: program.country,
+        degreeLevel: program.degreeLevel,
+        officialUrl: program.officialUrl || program.applicationUrl
+      });
+      setLastCheckedAt(refreshed.lastCheckedAt);
+      setProgram((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...refreshed.program,
+              lastVerifiedAt: refreshed.lastCheckedAt
+            }
+          : refreshed.program
+      );
+    } catch (err) {
+      setRefreshError(
+        err instanceof Error ? err.message : 'Unable to refresh live program details.'
+      );
+    } finally {
+      setRefreshingLive(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="max-w-5xl mx-auto bg-white rounded-3xl border border-slate-200 p-12 flex flex-col items-center justify-center gap-3 text-slate-500">
@@ -182,14 +221,34 @@ export const ProgramDetailView: React.FC<ProgramDetailViewProps> = ({
           <span>Back to Admissions</span>
         </button>
 
-        <div className="flex items-center gap-2 text-xs text-slate-500">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <button
+            type="button"
+            onClick={handleRefreshLive}
+            disabled={refreshingLive}
+            className="px-3 py-1.5 rounded-lg bg-white border border-violet-200 hover:bg-violet-50 text-violet-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshingLive ? 'animate-spin' : ''}`} />
+            <span>{refreshingLive ? 'Refreshing...' : 'Refresh Details'}</span>
+          </button>
           <ShieldCheck className="w-4 h-4 text-violet-700" />
           <span>
             Source:{' '}
             <strong className="text-slate-700">{program.sourcePortalName || program.source}</strong>
+            {lastCheckedAt && (
+              <span className="ml-1 text-slate-400">
+                • Checked {new Date(lastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
           </span>
         </div>
       </div>
+
+      {refreshError && (
+        <div className="px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+          {refreshError}
+        </div>
+      )}
 
       {/* Hero Overview Card */}
       <div className="bg-white rounded-3xl border border-violet-200/80 shadow-xs overflow-hidden">

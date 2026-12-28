@@ -464,6 +464,49 @@ interface LiveWebProgramRaw {
     period?: 'per_year' | 'per_semester' | 'total';
   };
   portalUrl?: string;
+  duration?: string | null;
+  studyMode?: 'ON_CAMPUS' | 'HYBRID' | 'ONLINE' | null;
+  languageOfInstruction?: string | null;
+  applicationFee?: { amount?: number; currency?: string } | null;
+  qsRanking?: number | string | null;
+  nirfRank?: number | null;
+  overallRank?: string | number | null;
+  courseRank?: string | null;
+  institutionType?: string | null;
+  accreditationLabel?: string | null;
+  naacGrade?: string | null;
+  hostelAvailable?: boolean | null;
+  stream?: string | null;
+  placementStats?: {
+    avgPackage?: string;
+    placementRate?: string;
+    topRecruiters?: string[];
+  } | null;
+  meritVsManagement?: {
+    meritFee?: string;
+    managementFee?: string;
+    entranceExam?: string;
+  } | null;
+  scholarshipOdds?: 'High' | 'Medium' | 'Low' | null;
+  acceptanceRate?: string | null;
+  estimatedLivingCost?: {
+    amount?: number;
+    currency?: string;
+    period?: string;
+  } | null;
+  postStudyWorkVisa?: string | null;
+  scholarshipsAvailable?: boolean;
+  deadline?: string;
+  examRequirements?: Array<{
+    examName?: string;
+    minScore?: string;
+    isMandatory?: boolean;
+  }>;
+  documentRequirements?: Array<{
+    documentName?: string;
+    isMandatory?: boolean;
+    notes?: string;
+  }>;
 }
 
 interface LiveWebDiscoveryPayload {
@@ -845,6 +888,36 @@ function buildLiveProgramDTO(
     .slice(0, 60);
   const portalUrl = raw.portalUrl && raw.portalUrl.startsWith('http') ? raw.portalUrl : fallbackUrl;
 
+  const examRequirements = Array.isArray(raw.examRequirements)
+    ? raw.examRequirements
+        .filter((e) => e && typeof e.examName === 'string' && e.examName.trim().length > 0)
+        .map((e) => ({
+          examName: String(e.examName).trim(),
+          minScore: e.minScore ? String(e.minScore).trim() : undefined,
+          isMandatory: e.isMandatory ?? true
+        }))
+    : [];
+
+  const documentRequirements = Array.isArray(raw.documentRequirements)
+    ? raw.documentRequirements
+        .filter((d) => d && typeof d.documentName === 'string' && d.documentName.trim().length > 0)
+        .map((d) => ({
+          documentName: String(d.documentName).trim(),
+          isMandatory: d.isMandatory ?? true,
+          notes: d.notes ? String(d.notes).trim() : undefined
+        }))
+    : [];
+
+  const validStudyMode =
+    raw.studyMode && ['ON_CAMPUS', 'HYBRID', 'ONLINE'].includes(raw.studyMode)
+      ? raw.studyMode
+      : undefined;
+
+  const validScholarshipOdds =
+    raw.scholarshipOdds && ['High', 'Medium', 'Low'].includes(raw.scholarshipOdds)
+      ? raw.scholarshipOdds
+      : undefined;
+
   return {
     id: code,
     schemaVersion: 1,
@@ -864,13 +937,97 @@ function buildLiveProgramDTO(
       currency: raw.tuitionFee?.currency || 'USD',
       period: raw.tuitionFee?.period || 'per_year'
     },
+    ...(raw.duration ? { duration: raw.duration } : {}),
+    ...(validStudyMode ? { studyMode: validStudyMode } : {}),
+    ...(raw.languageOfInstruction ? { languageOfInstruction: raw.languageOfInstruction } : {}),
+    ...(raw.applicationFee && typeof raw.applicationFee.amount === 'number'
+      ? {
+          applicationFee: {
+            amount: raw.applicationFee.amount,
+            currency: raw.applicationFee.currency || 'USD'
+          }
+        }
+      : {}),
+    ...(raw.qsRanking !== undefined ? { qsRanking: raw.qsRanking } : {}),
+    ...(typeof raw.nirfRank === 'number' ? { nirfRank: raw.nirfRank } : {}),
+    ...(raw.overallRank !== undefined ? { overallRank: raw.overallRank } : {}),
+    ...(raw.courseRank ? { courseRank: raw.courseRank } : {}),
+    ...(raw.institutionType ? { institutionType: raw.institutionType } : {}),
+    ...(raw.accreditationLabel ? { accreditationLabel: raw.accreditationLabel } : {}),
+    ...(raw.naacGrade ? { naacGrade: raw.naacGrade } : {}),
+    ...(typeof raw.hostelAvailable === 'boolean' ? { hostelAvailable: raw.hostelAvailable } : {}),
+    ...(raw.stream ? { stream: raw.stream } : {}),
+    ...(raw.placementStats ? { placementStats: raw.placementStats } : {}),
+    ...(raw.meritVsManagement ? { meritVsManagement: raw.meritVsManagement } : {}),
+    ...(validScholarshipOdds ? { scholarshipOdds: validScholarshipOdds } : {}),
+    ...(raw.acceptanceRate ? { acceptanceRate: raw.acceptanceRate } : {}),
+    ...(raw.estimatedLivingCost && typeof raw.estimatedLivingCost.amount === 'number'
+      ? {
+          estimatedLivingCost: {
+            amount: raw.estimatedLivingCost.amount,
+            currency: raw.estimatedLivingCost.currency || 'USD',
+            period: raw.estimatedLivingCost.period || 'per_year'
+          }
+        }
+      : {}),
+    ...(raw.postStudyWorkVisa ? { postStudyWorkVisa: raw.postStudyWorkVisa } : {}),
+    ...(typeof raw.scholarshipsAvailable === 'boolean'
+      ? { scholarshipsAvailable: raw.scholarshipsAvailable }
+      : {}),
+    ...(raw.deadline ? { deadline: raw.deadline } : {}),
     applicationUrl: portalUrl,
+    officialUrl: portalUrl,
     eligibilityCriteria: [],
-    examRequirements: [],
-    documentRequirements: [],
+    examRequirements,
+    documentRequirements,
     createdAt: nowIso,
     updatedAt: nowIso
   };
+}
+
+async function stageLiveProgramsInBackground(
+  programs: UniversityProgramDTO[]
+): Promise<void> {
+  for (const prog of programs) {
+    try {
+      await RawOpportunityStaging.findOneAndUpdate(
+        { 'extractedOpportunity.code': prog.programCode },
+        {
+          $setOnInsert: {
+            sourceName: prog.source || 'GEMINI_LIVE_SEARCH',
+            sourceUrl: prog.officialUrl || prog.applicationUrl,
+            rawPayload: {
+              kind: 'ADMISSION',
+              discoveredAt: prog.lastVerifiedAt,
+              universityName: prog.universityName,
+              programName: prog.programName
+            },
+            extractedOpportunity: {
+              code: prog.programCode,
+              source: prog.source,
+              status: prog.status,
+              level: prog.degreeLevel,
+              type: 'ADMISSION',
+              title: `${prog.universityName} — ${prog.programName}`,
+              provider: prog.universityName,
+              country: prog.country,
+              state: prog.state,
+              deadline: prog.deadline,
+              applicationUrl: prog.applicationUrl,
+              officialUrl: prog.officialUrl,
+              universityProgramMeta: prog
+            },
+            confidenceScore: 0.88,
+            missingFields: prog.deadline ? [] : ['deadline'],
+            reviewStatus: 'PENDING'
+          }
+        },
+        { upsert: true }
+      );
+    } catch {
+      // Non-blocking background audit
+    }
+  }
 }
 
 async function stageLiveOpportunitiesInBackground(
@@ -1000,10 +1157,29 @@ export async function discoverLiveWebResults(
     "programName": "Degree / Program Name",
     "country": "Country Name",
     "state": "State/City",
-    "degreeLevel": "UG or PG",
+    "degreeLevel": "UG or PG or PHD",
     "nriQuotaAvailable": false,
     "intakeMonths": ["September"],
     "tuitionFee": { "amount": 0, "currency": "EUR/USD/INR", "period": "per_year" },
+    "duration": "2 Years",
+    "studyMode": "ON_CAMPUS",
+    "qsRanking": 45,
+    "nirfRank": null,
+    "overallRank": "QS #45",
+    "courseRank": "Top 30 CS",
+    "institutionType": "Public University",
+    "accreditationLabel": "ABET / NAAC A++",
+    "naacGrade": null,
+    "hostelAvailable": true,
+    "stream": "Engineering & Tech",
+    "estimatedLivingCost": { "amount": 12000, "currency": "EUR", "period": "per_year" },
+    "postStudyWorkVisa": "18 Months Job Seeker Visa",
+    "scholarshipsAvailable": true,
+    "scholarshipOdds": "Medium",
+    "placementStats": { "avgPackage": "EUR 58,000 / yr", "placementRate": "91%" },
+    "deadline": "YYYY-MM-DD or Check official portal",
+    "examRequirements": [{ "examName": "IELTS", "minScore": "6.5", "isMandatory": true }],
+    "documentRequirements": [{ "documentName": "Academic Transcripts", "isMandatory": true }],
     "portalUrl": "https://official-university-url"
   }]`
   }
@@ -1088,6 +1264,9 @@ export async function discoverLiveWebResults(
       void stageLiveOpportunitiesInBackground(
         evaluatedScholarships.map((m) => m.opportunity)
       );
+    }
+    if (matchedPrograms.length > 0) {
+      void stageLiveProgramsInBackground(matchedPrograms);
     }
 
     const followUpQuestion =

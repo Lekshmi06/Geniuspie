@@ -358,6 +358,26 @@ export async function getAdmissionProgramById(
   );
 }
 
+export interface RefreshLiveProgramResponse {
+  program: UniversityProgramDTO;
+  lastCheckedAt: string;
+  verifiedSourceUrl: string | null;
+}
+
+export async function refreshLiveProgram(payload: {
+  programCode?: string;
+  universityName: string;
+  programName: string;
+  country: string;
+  degreeLevel?: string;
+  officialUrl?: string;
+}): Promise<RefreshLiveProgramResponse> {
+  return apiRequest<RefreshLiveProgramResponse>('/admissions/programs/live/refresh', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
 export async function sendScholarshipChat(
   payload: ScholarshipChatInput
 ): Promise<ScholarshipChatResponse> {

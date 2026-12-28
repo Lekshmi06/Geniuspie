@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import {
   submitStagingOpportunitySchema,
   createOpportunitySchema,
+  createUniversityProgramSchema,
   SubmitStagingOpportunityInput,
   StagingReviewStatus
 } from '@geniuspie/shared';
@@ -9,7 +10,9 @@ import {
   RawOpportunityStaging,
   IRawOpportunityStagingDocument,
   Opportunity,
-  IOpportunityDocument
+  IOpportunityDocument,
+  UniversityProgram,
+  IUniversityProgramDocument
 } from '../knowledge-graph';
 
 export class StagingNotFoundError extends Error {
@@ -109,7 +112,8 @@ export async function promoteStagingOpportunity(
   overrides: Record<string, unknown> = {}
 ): Promise<{
   staging: IRawOpportunityStagingDocument;
-  opportunity: IOpportunityDocument;
+  opportunity?: IOpportunityDocument;
+  universityProgram?: IUniversityProgramDocument;
 }> {
   if (!Types.ObjectId.isValid(stagingId)) {
     throw new StagingNotFoundError(stagingId);
@@ -127,6 +131,114 @@ export async function promoteStagingOpportunity(
   }
 
   const nowIso = new Date().toISOString();
+  const ext = (staging.extractedOpportunity || {}) as Record<string, unknown>;
+  const rawPayload = (staging.rawPayload || {}) as Record<string, unknown>;
+  const isAdmission =
+    rawPayload.kind === 'ADMISSION' ||
+    String(ext.type || '').toUpperCase() === 'ADMISSION' ||
+    Boolean(ext.universityProgramMeta);
+
+  if (isAdmission) {
+    const meta = ((ext.universityProgramMeta as Record<string, unknown> | undefined) ?? {});
+    const rawCode = String(
+      overrides.programCode ||
+        meta.programCode ||
+        ext.code ||
+        `STG-ADM-${staging._id.toString().slice(-6).toUpperCase()}`
+    )
+      .trim()
+      .toUpperCase();
+
+    const progCandidate: Record<string, unknown> = {
+      ...meta,
+      ...overrides,
+      schemaVersion: 1,
+      programCode: rawCode,
+      source:
+        (overrides.source as string | undefined) ||
+        (meta.source as string | undefined) ||
+        (ext.source as string | undefined) ||
+        staging.sourceName,
+      lastVerifiedAt: nowIso,
+      verifiedBy,
+      status: (overrides.status as string | undefined) || 'ACTIVE',
+      universityName:
+        overrides.universityName || meta.universityName || ext.provider || 'University',
+      programName:
+        overrides.programName ||
+        meta.programName ||
+        ext.title ||
+        'Undergraduate & Postgraduate Degree Programs',
+      country: overrides.country || meta.country || ext.country || 'Global',
+      state: overrides.state ?? meta.state ?? ext.state,
+      degreeLevel: overrides.degreeLevel || meta.degreeLevel || ext.level || 'UG',
+      nriQuotaAvailable:
+        overrides.nriQuotaAvailable ?? meta.nriQuotaAvailable ?? false,
+      intakeMonths: Array.isArray(overrides.intakeMonths)
+        ? overrides.intakeMonths
+        : Array.isArray(meta.intakeMonths)
+          ? meta.intakeMonths
+          : ['September'],
+      tuitionFee: overrides.tuitionFee || meta.tuitionFee || {
+        amount: 0,
+        currency: 'USD',
+        period: 'per_year'
+      },
+      officialUrl:
+        (overrides.officialUrl as string | undefined) ||
+        (meta.officialUrl as string | undefined) ||
+        (ext.officialUrl as string | undefined) ||
+        staging.sourceUrl,
+      applicationUrl:
+        (overrides.applicationUrl as string | undefined) ||
+        (meta.applicationUrl as string | undefined) ||
+        (ext.applicationUrl as string | undefined) ||
+        staging.sourceUrl,
+      deadline: overrides.deadline ?? meta.deadline ?? ext.deadline,
+      eligibilityCriteria: Array.isArray(meta.eligibilityCriteria)
+        ? meta.eligibilityCriteria
+        : [],
+      examRequirements: Array.isArray(meta.examRequirements) ? meta.examRequirements : [],
+      documentRequirements: Array.isArray(meta.documentRequirements)
+        ? meta.documentRequirements
+        : []
+    };
+
+    const parsedProg = createUniversityProgramSchema.safeParse(progCandidate);
+    if (!parsedProg.success) {
+      throw new StagingValidationError(
+        'Staging record cannot be promoted until required UniversityProgram fields are valid.',
+        parsedProg.error.issues
+      );
+    }
+
+    const progData = parsedProg.data;
+    const universityProgram = await UniversityProgram.findOneAndUpdate(
+      { programCode: progData.programCode.toUpperCase() },
+      {
+        $set: {
+          ...progData,
+          programCode: progData.programCode.toUpperCase(),
+          lastVerifiedAt: new Date(nowIso),
+          verifiedBy
+        }
+      },
+      { upsert: true, returnDocument: 'after', runValidators: true }
+    );
+
+    if (!universityProgram) {
+      throw new Error('Failed to persist promoted UniversityProgram.');
+    }
+
+    staging.reviewStatus = 'APPROVED';
+    staging.reviewedBy = verifiedBy;
+    staging.reviewedAt = new Date(nowIso);
+    staging.promotedOpportunityId = universityProgram._id.toString();
+    await staging.save();
+
+    return { staging, universityProgram };
+  }
+
   const mergedCandidate: Record<string, unknown> = {
     ...staging.extractedOpportunity,
     ...overrides,

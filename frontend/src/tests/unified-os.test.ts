@@ -19,10 +19,10 @@ async function runUnifiedOsTests(): Promise<void> {
     }
   }
 
-  console.log('Group 1: Unified Education OS 13-Item Navigation Hierarchy:');
+  console.log('Group 1: Unified Education OS 16-Item Navigation Hierarchy:');
 
-  test('NAVIGATION_ITEMS defines all 13 routes across 5 categories', () => {
-    assert.strictEqual(NAVIGATION_ITEMS.length, 13);
+  test('NAVIGATION_ITEMS defines all 16 routes across 6 categories', () => {
+    assert.strictEqual(NAVIGATION_ITEMS.length, 16);
     const ids = NAVIGATION_ITEMS.map((i) => i.id);
     const expectedIds = [
       'dashboard',
@@ -35,6 +35,9 @@ async function runUnifiedOsTests(): Promise<void> {
       'admissions-tracker',
       'admissions-ai-counselor',
       'concierge',
+      'counselling-ai',
+      'counselling-expert',
+      'counselling-career',
       'profile',
       'help-support',
       'admin-data-ops'

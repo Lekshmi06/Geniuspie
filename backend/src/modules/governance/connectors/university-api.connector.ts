@@ -34,16 +34,28 @@ export async function runUniversityApiConnector(
     const timeout = setTimeout(() => controller.abort(), 7000);
 
     try {
-      const url = apiNinjasKey
-        ? `https://api.api-ninjas.com/v1/university?country=${encodeURIComponent(country)}`
-        : `http://universities.hipolabs.com/search?country=${encodeURIComponent(country)}`;
-
-      const res = await fetchFn(url, {
-        headers: apiNinjasKey
-          ? { 'X-Api-Key': apiNinjasKey, Accept: 'application/json' }
-          : { Accept: 'application/json' },
-        signal: controller.signal
-      });
+      let res: Awaited<ReturnType<FetchLike>>;
+      if (apiNinjasKey) {
+        const url = `https://api.api-ninjas.com/v1/university?country=${encodeURIComponent(country)}`;
+        res = await fetchFn(url, {
+          headers: { 'X-Api-Key': apiNinjasKey, Accept: 'application/json' },
+          signal: controller.signal
+        });
+      } else {
+        const httpsUrl = `https://universities.hipolabs.com/search?country=${encodeURIComponent(country)}`;
+        try {
+          res = await fetchFn(httpsUrl, {
+            headers: { Accept: 'application/json' },
+            signal: controller.signal
+          });
+        } catch {
+          const httpFallback = `http://universities.hipolabs.com/search?country=${encodeURIComponent(country)}`;
+          res = await fetchFn(httpFallback, {
+            headers: { Accept: 'application/json' },
+            signal: controller.signal
+          });
+        }
+      }
 
       if (!res.ok) {
         stat.errors.push(`University feed (${country}) returned HTTP ${res.status}`);
