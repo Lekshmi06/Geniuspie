@@ -272,6 +272,14 @@ export const upsertStudentProfileSchema = z.object({
   userId: z.string().trim().min(1, 'userId is required'),
   attemptId: z.string().trim().optional(),
   fullName: z.string().trim().optional(),
+  dateOfBirth: z
+    .string()
+    .trim()
+    .refine(
+      (val) => !val || (/^\d{4}-\d{2}-\d{2}$/.test(val) && !Number.isNaN(Date.parse(val))),
+      'dateOfBirth must be a valid YYYY-MM-DD date'
+    )
+    .optional(),
   age: z.number().int().min(3).max(100).optional(),
   educationLevel: opportunityLevelSchema.default('SCHOOL'),
   stream: z.string().trim().optional(),

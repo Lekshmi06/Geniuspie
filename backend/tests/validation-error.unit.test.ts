@@ -1,6 +1,6 @@
 import assert from 'assert';
 import http from 'http';
-import { registerSchema } from '@geniuspie/shared';
+import { registerSchema, upsertStudentProfileSchema } from '@geniuspie/shared';
 import { createApp } from '../src/app';
 import { formatZodError } from '../src/modules/questions/response.helper';
 import { refreshLiveProgramHandler } from '../src/modules/matching/matching.controller';
@@ -137,6 +137,34 @@ async function run() {
       'Expected details array with >= 3 field entries'
     );
     console.log('  [PASS] refreshLiveProgramHandler returns field-prefixed VALIDATION_ERROR & details');
+
+    // 7. registerSchema succeeds without dateOfBirth
+    const regWithoutDob = registerSchema.safeParse({
+      fullName: 'Alex Morgan',
+      email: 'alex.morgan@example.com',
+      mobileNumber: '+919876543210',
+      password: 'Password123'
+    });
+    assert.strictEqual(regWithoutDob.success, true);
+    console.log('  [PASS] registerSchema allows registration without dateOfBirth');
+
+    // 8. upsertStudentProfileSchema accepts valid dateOfBirth and rejects invalid format with field prefix
+    const validProfileDob = upsertStudentProfileSchema.safeParse({
+      userId: 'user-123',
+      dateOfBirth: '2005-06-15'
+    });
+    assert.strictEqual(validProfileDob.success, true);
+    const invalidProfileDob = upsertStudentProfileSchema.safeParse({
+      userId: 'user-123',
+      dateOfBirth: 'not-a-date'
+    });
+    assert.strictEqual(invalidProfileDob.success, false);
+    if (!invalidProfileDob.success) {
+      const formattedDobErr = formatZodError(invalidProfileDob.error);
+      assert.ok(formattedDobErr.message.includes('dateOfBirth'));
+      assert.strictEqual(formattedDobErr.details[0]?.field, 'dateOfBirth');
+    }
+    console.log('  [PASS] upsertStudentProfileSchema validates dateOfBirth and formats errors with field prefix');
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve()))

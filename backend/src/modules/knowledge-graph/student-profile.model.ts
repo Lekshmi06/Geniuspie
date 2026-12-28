@@ -6,6 +6,7 @@ export interface IStudentProfileDocument extends Document {
   userId: string;
   attemptId?: string;
   fullName?: string;
+  dateOfBirth?: string;
   age?: number;
   educationLevel: OpportunityLevel;
   stream?: string;
@@ -32,6 +33,7 @@ const studentProfileSchema = new Schema<IStudentProfileDocument>(
     userId: { type: String, required: true, unique: true, trim: true, index: true },
     attemptId: { type: String, trim: true, index: true },
     fullName: { type: String, trim: true },
+    dateOfBirth: { type: String, trim: true },
     age: { type: Number, min: 3, max: 100 },
     educationLevel: {
       type: String,

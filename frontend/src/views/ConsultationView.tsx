@@ -38,6 +38,7 @@ import {
 } from '../data/mockCounselling';
 import { ExpertCard } from '../components/counselling/ExpertCard';
 import { SlotBookingDrawer } from '../components/counselling/SlotBookingDrawer';
+import { useAuth } from '../context/AuthContext';
 import { NavItemKey } from '../types/navigation';
 
 interface ConsultationViewProps {
@@ -67,6 +68,8 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
   onNavigate,
   initialMode = 'ai'
 }) => {
+  const { user } = useAuth();
+  const activeUserId = user?.id || 'guest';
   const [activeMode, setActiveMode] = useState<CounsellingMode>(initialMode);
   const [expertTab, setExpertTab] = useState<'admissions' | 'career'>(
     initialMode === 'career' ? 'career' : 'admissions'
@@ -102,12 +105,25 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
   // Mode 2: Expert Counselling (1-on-1 flow)
   const [selectedSpec, setSelectedSpec] = useState<ExpertSpecialization>('All');
   const [expertListFilter, setExpertListFilter] = useState<'all' | 'bookings' | 'saved'>('all');
-  const [savedExpertIds, setSavedExpertIds] = useState<string[]>(() => loadSavedExpertIds());
-  const [bookings, setBookings] = useState<ExpertBookingRecord[]>(() => loadExpertBookings());
+  const [savedExpertIds, setSavedExpertIds] = useState<string[]>(() =>
+    loadSavedExpertIds(activeUserId)
+  );
+  const [bookings, setBookings] = useState<ExpertBookingRecord[]>(() =>
+    loadExpertBookings(activeUserId)
+  );
   const [bookingCounselor, setBookingCounselor] = useState<ExpertCounselor | null>(null);
   const [rescheduleTarget, setRescheduleTarget] = useState<ExpertBookingRecord | null>(null);
   const [expertReport, setExpertReport] = useState<PostSessionAnalyticsReport | null>(null);
   const [checkedActionIds, setCheckedActionIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setSavedExpertIds(loadSavedExpertIds(activeUserId));
+    setBookings(loadExpertBookings(activeUserId));
+    setBookingCounselor(null);
+    setRescheduleTarget(null);
+    setExpertReport(null);
+    setExpertListFilter('all');
+  }, [activeUserId]);
 
   // Mode 3: Career Guidance Counselling (quiz flow)
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
@@ -138,7 +154,7 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
       const next = prev.includes(expertId)
         ? prev.filter((id) => id !== expertId)
         : [...prev, expertId];
-      saveSavedExpertIds(next);
+      saveSavedExpertIds(next, activeUserId);
       return next;
     });
   };
@@ -149,7 +165,7 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
       const next = exists
         ? prev.map((b) => (b.bookingId === record.bookingId ? record : b))
         : [record, ...prev];
-      saveExpertBookings(next);
+      saveExpertBookings(next, activeUserId);
       return next;
     });
   };
@@ -159,7 +175,7 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
       const next = prev.map((b) =>
         b.bookingId === bookingId ? { ...b, status: 'cancelled' as const } : b
       );
-      saveExpertBookings(next);
+      saveExpertBookings(next, activeUserId);
       return next;
     });
   };

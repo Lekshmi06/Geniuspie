@@ -16,6 +16,7 @@ export const ProfileSettingsView: React.FC = () => {
   const [profile, setProfile] = useState<StudentProfileDTO | null>(null);
   const [assessmentResult, setAssessmentResult] = useState<AssessmentResultDTO | null>(null);
   const [fullName, setFullName] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
   const [age, setAge] = useState<string>('');
   const [educationLevel, setEducationLevel] = useState<OpportunityLevel>('SCHOOL');
   const [stream, setStream] = useState('');
@@ -36,6 +37,7 @@ export const ProfileSettingsView: React.FC = () => {
         setProfile(p);
         setAssessmentResult(res.assessmentResult);
         setFullName(p.fullName || '');
+        setDateOfBirth(p.dateOfBirth || '');
         setAge(p.age !== undefined ? String(p.age) : '');
         setEducationLevel(p.educationLevel || 'SCHOOL');
         setStream(p.stream || '');
@@ -58,6 +60,7 @@ export const ProfileSettingsView: React.FC = () => {
     try {
       const res = await updateMyProfile({
         fullName: fullName || undefined,
+        dateOfBirth: dateOfBirth || undefined,
         age: age ? Number(age) : undefined,
         educationLevel,
         stream: stream || undefined,
@@ -173,6 +176,15 @@ export const ProfileSettingsView: React.FC = () => {
                   type="text"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600 block mb-1">Date of Birth</label>
+                <input
+                  type="date"
+                  value={dateOfBirth}
+                  onChange={(e) => setDateOfBirth(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800"
                 />
               </div>

@@ -6,6 +6,7 @@ import {
 import { formatZodError } from '../questions/response.helper';
 import { StudentProfile, IStudentProfileDocument } from './student-profile.model';
 import { AssessmentResult, IAssessmentResultDocument } from '../results/result.model';
+import { computeAgeFromDob } from '../auth/auth-account.model';
 
 export class ProfileValidationError extends Error {
   public readonly code = 'VALIDATION_ERROR';
@@ -86,9 +87,17 @@ export async function upsertStudentProfile(
     throw new ProfileValidationError(formatted.message, formatted.details);
   }
 
+  const updateData = { ...parsed.data };
+  if (updateData.dateOfBirth && input.age === undefined) {
+    const computedAge = computeAgeFromDob(updateData.dateOfBirth);
+    if (computedAge !== undefined) {
+      updateData.age = computedAge;
+    }
+  }
+
   const profile = await StudentProfile.findOneAndUpdate(
     { userId },
-    { $set: parsed.data },
+    { $set: updateData },
     { upsert: true, returnDocument: 'after', runValidators: true }
   );
 

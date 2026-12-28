@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
-  Calendar,
   Eye,
   EyeOff,
   Lock,
@@ -24,7 +23,6 @@ export const RegisterView: React.FC = () => {
   const [mobileNumber, setMobileNumber] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [dateOfBirth, setDateOfBirth] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -59,7 +57,6 @@ export const RegisterView: React.FC = () => {
         email: email.trim().toLowerCase(),
         mobileNumber: formattedMobile,
         password,
-        dateOfBirth: dateOfBirth || undefined,
         acceptedTerms
       });
     } catch (err) {
@@ -243,22 +240,6 @@ export const RegisterView: React.FC = () => {
                       {showConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-700">Date of Birth</label>
-                  <span className="text-[10px] text-slate-400">Used for age-group blueprint</span>
-                </div>
-                <div className="relative">
-                  <Calendar className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="date"
-                    value={dateOfBirth}
-                    onChange={(e) => setDateOfBirth(e.target.value)}
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-200 outline-none text-sm"
-                  />
                 </div>
               </div>
 

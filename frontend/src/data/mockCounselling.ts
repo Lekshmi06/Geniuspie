@@ -104,10 +104,17 @@ export interface ExpertBookingRecord {
 export const SAVED_EXPERTS_STORAGE_KEY = 'geniuspie_saved_experts';
 export const EXPERT_BOOKINGS_STORAGE_KEY = 'geniuspie_expert_bookings';
 
-export function loadSavedExpertIds(): string[] {
+export function getUserScopedStorageKey(prefix: string, userId?: string | null): string {
+  const safeId = typeof userId === 'string' && userId.trim().length > 0 ? userId.trim() : 'guest';
+  return `${prefix}:${safeId}`;
+}
+
+export function loadSavedExpertIds(userId?: string | null): string[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(SAVED_EXPERTS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(
+      getUserScopedStorageKey(SAVED_EXPERTS_STORAGE_KEY, userId)
+    );
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
@@ -116,19 +123,24 @@ export function loadSavedExpertIds(): string[] {
   }
 }
 
-export function saveSavedExpertIds(ids: string[]): void {
+export function saveSavedExpertIds(ids: string[], userId?: string | null): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(SAVED_EXPERTS_STORAGE_KEY, JSON.stringify(ids));
+    window.localStorage.setItem(
+      getUserScopedStorageKey(SAVED_EXPERTS_STORAGE_KEY, userId),
+      JSON.stringify(ids)
+    );
   } catch {
     // Ignore storage quota errors
   }
 }
 
-export function loadExpertBookings(): ExpertBookingRecord[] {
+export function loadExpertBookings(userId?: string | null): ExpertBookingRecord[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(EXPERT_BOOKINGS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(
+      getUserScopedStorageKey(EXPERT_BOOKINGS_STORAGE_KEY, userId)
+    );
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as ExpertBookingRecord[]) : [];
@@ -137,10 +149,13 @@ export function loadExpertBookings(): ExpertBookingRecord[] {
   }
 }
 
-export function saveExpertBookings(bookings: ExpertBookingRecord[]): void {
+export function saveExpertBookings(bookings: ExpertBookingRecord[], userId?: string | null): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(EXPERT_BOOKINGS_STORAGE_KEY, JSON.stringify(bookings));
+    window.localStorage.setItem(
+      getUserScopedStorageKey(EXPERT_BOOKINGS_STORAGE_KEY, userId),
+      JSON.stringify(bookings)
+    );
   } catch {
     // Ignore storage quota errors
   }
