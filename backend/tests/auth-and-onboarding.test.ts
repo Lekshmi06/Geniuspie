@@ -54,7 +54,6 @@ async function runAuthAndOnboardingTests(): Promise<void> {
           email: testEmail,
           mobileNumber: testMobile,
           password: testPassword,
-          dateOfBirth: '2010-05-15',
           acceptedTerms: true
         })
       });

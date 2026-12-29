@@ -125,18 +125,15 @@ export async function registerAccount(rawBody: unknown): Promise<AuthSessionPayl
     mobileNumber: normalizedMobile,
     passwordHash: hashPassword(input.password),
     role,
-    dateOfBirth: input.dateOfBirth,
     isVerified: false,
     otpCodeHash: hashOtp(otp),
     otpExpiresAt,
     onboardingCompleted: false
   });
 
-  const age = computeAgeFromDob(input.dateOfBirth);
   await upsertStudentProfile(account._id.toString(), {
     userId: account._id.toString(),
     fullName: account.fullName,
-    age,
     educationLevel: 'SCHOOL',
     nationality: 'India',
     targetCountries: [],
@@ -260,7 +257,7 @@ export async function verifyOtp(rawBody: unknown): Promise<AuthSessionPayload> {
   await account.save();
 
   const age = computeAgeFromDob(account.dateOfBirth);
-  if (typeof age === 'number' && age < 18 && parsed.data.parentalConsentConfirmed) {
+  if (parsed.data.parentalConsentConfirmed && (age === undefined || age < 18)) {
     await StudentProfile.findOneAndUpdate(
       { userId: account._id.toString() },
       { $set: { parentalConsentVerified: true } }

@@ -29,7 +29,7 @@ async function run() {
     fullName: null,
     email: 'valid@example.com',
     mobileNumber: '+919876543210',
-    password: 'Password123'
+    password: 'Password@123'
   });
   assert.strictEqual(direct.success, false);
   if (!direct.success) {
@@ -54,7 +54,7 @@ async function run() {
       fullName: null,
       email: 'alex@example.com',
       mobileNumber: '+919876543210',
-      password: 'Password123'
+      password: 'Password@123'
     });
     assert.strictEqual(resNull.status, 400);
     assert.strictEqual(resNull.body.success, false);
@@ -143,7 +143,7 @@ async function run() {
       fullName: 'Alex Morgan',
       email: 'alex.morgan@example.com',
       mobileNumber: '+919876543210',
-      password: 'Password123'
+      password: 'Password@123'
     });
     assert.strictEqual(regWithoutDob.success, true);
     console.log('  [PASS] registerSchema allows registration without dateOfBirth');
@@ -156,7 +156,7 @@ async function run() {
     assert.strictEqual(validProfileDob.success, true);
     const invalidProfileDob = upsertStudentProfileSchema.safeParse({
       userId: 'user-123',
-      dateOfBirth: 'not-a-date'
+      dateOfBirth: '2026-02-30'
     });
     assert.strictEqual(invalidProfileDob.success, false);
     if (!invalidProfileDob.success) {
@@ -164,7 +164,62 @@ async function run() {
       assert.ok(formattedDobErr.message.includes('dateOfBirth'));
       assert.strictEqual(formattedDobErr.details[0]?.field, 'dateOfBirth');
     }
-    console.log('  [PASS] upsertStudentProfileSchema validates dateOfBirth and formats errors with field prefix');
+    const futureProfileDob = upsertStudentProfileSchema.safeParse({
+      userId: 'user-123',
+      dateOfBirth: '2099-01-01'
+    });
+    assert.strictEqual(futureProfileDob.success, false);
+    console.log('  [PASS] upsertStudentProfileSchema validates real calendar dateOfBirth and rejects invalid/future dates');
+
+    // 9. POST /api/v1/auth/register rejects unexpected dateOfBirth (.strict()) and invalid mobileNumber
+    const resUnexpectedDob = await postJson(baseUrl, '/api/v1/auth/register', {
+      fullName: 'Alex Morgan',
+      email: 'alex.morgan@example.com',
+      mobileNumber: 'invalid-phone',
+      password: 'Password@123',
+      dateOfBirth: '2005-05-10'
+    });
+    assert.strictEqual(resUnexpectedDob.status, 400);
+    assert.strictEqual(resUnexpectedDob.body.error?.code, 'VALIDATION_ERROR');
+    assert.ok(
+      String(resUnexpectedDob.body.error?.message).includes('mobileNumber:'),
+      `Expected mobileNumber error, got "${resUnexpectedDob.body.error?.message}"`
+    );
+    const resShortPhone = await postJson(baseUrl, '/api/v1/auth/register', {
+      fullName: 'Alex Morgan',
+      email: 'alex.morgan@example.com',
+      mobileNumber: '12345',
+      password: 'Password@123'
+    });
+    assert.strictEqual(resShortPhone.status, 400);
+    assert.strictEqual(resShortPhone.body.error?.code, 'VALIDATION_ERROR');
+    assert.ok(
+      String(resShortPhone.body.error?.message).includes('mobileNumber:'),
+      `Expected short mobileNumber error, got "${resShortPhone.body.error?.message}"`
+    );
+    console.log('  [PASS] POST /api/v1/auth/register enforces strict fields & 10-15 digit mobileNumber format');
+
+    // 10. POST /api/v1/auth/register rejects weak password missing symbol/uppercase with field details
+    const resWeakPw = await postJson(baseUrl, '/api/v1/auth/register', {
+      fullName: 'Alex Morgan',
+      email: 'alex.morgan@example.com',
+      mobileNumber: '+919876543210',
+      password: 'password123'
+    });
+    assert.strictEqual(resWeakPw.status, 400);
+    assert.strictEqual(resWeakPw.body.error?.code, 'VALIDATION_ERROR');
+    assert.ok(
+      String(resWeakPw.body.error?.message).includes('Password') &&
+        String(resWeakPw.body.error?.message).includes('uppercase') &&
+        String(resWeakPw.body.error?.message).includes('symbol'),
+      `Expected password error, got "${resWeakPw.body.error?.message}"`
+    );
+    assert.ok(
+      Array.isArray(resWeakPw.body.error?.details) &&
+        resWeakPw.body.error.details.some((d) => d.field === 'password'),
+      'Expected details to contain password field error'
+    );
+    console.log('  [PASS] POST /api/v1/auth/register rejects weak password with exact password details');
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve()))

@@ -275,10 +275,26 @@ export const upsertStudentProfileSchema = z.object({
   dateOfBirth: z
     .string()
     .trim()
-    .refine(
-      (val) => !val || (/^\d{4}-\d{2}-\d{2}$/.test(val) && !Number.isNaN(Date.parse(val))),
-      'dateOfBirth must be a valid YYYY-MM-DD date'
-    )
+    .refine((val) => {
+      if (!val) return true;
+      const match = val.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!match) return false;
+      const y = Number(match[1]);
+      const m = Number(match[2]);
+      const d = Number(match[3]);
+      if (y < 1900 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      if (
+        dt.getUTCFullYear() !== y ||
+        dt.getUTCMonth() !== m - 1 ||
+        dt.getUTCDate() !== d
+      ) {
+        return false;
+      }
+      const now = new Date();
+      const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+      return dt.getTime() <= todayUtc;
+    }, 'dateOfBirth must be a valid past YYYY-MM-DD calendar date')
     .optional(),
   age: z.number().int().min(3).max(100).optional(),
   educationLevel: opportunityLevelSchema.default('SCHOOL'),

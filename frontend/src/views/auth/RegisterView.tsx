@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  Check,
   Eye,
   EyeOff,
   Lock,
@@ -14,6 +15,7 @@ import {
   Brain
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { ApiClientError } from '../../api/unified-os.api';
 import { GeniusPieLogo } from '../../components/auth/GeniusPieLogo';
 
 export const RegisterView: React.FC = () => {
@@ -28,18 +30,31 @@ export const RegisterView: React.FC = () => {
   const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [googleNotice, setGoogleNotice] = useState(false);
+
+  const passwordChecks = [
+    { id: 'len', label: '8+ chars', met: password.length >= 8 },
+    { id: 'upper', label: 'Uppercase (A–Z)', met: /[A-Z]/.test(password) },
+    { id: 'lower', label: 'Lowercase (a–z)', met: /[a-z]/.test(password) },
+    { id: 'num', label: 'Number (0–9)', met: /\d/.test(password) },
+    { id: 'sym', label: 'Symbol (!@#$...)', met: /[^A-Za-z0-9]/.test(password) }
+  ];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setFieldErrors({});
 
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters.');
+    const missingPwRules = passwordChecks.filter((c) => !c.met).map((c) => c.label);
+    if (missingPwRules.length > 0) {
+      setFieldErrors({
+        password: `Password requires: ${missingPwRules.join(', ')}.`
+      });
       return;
     }
     if (password !== confirmPassword) {
-      setError('Passwords do not match.');
+      setFieldErrors({ confirmPassword: 'Passwords do not match.' });
       return;
     }
     if (!acceptedTerms) {
@@ -60,6 +75,20 @@ export const RegisterView: React.FC = () => {
         acceptedTerms
       });
     } catch (err) {
+      if (err instanceof ApiClientError && Array.isArray(err.details) && err.details.length > 0) {
+        const mapped: Record<string, string> = {};
+        for (const item of err.details as Array<{ field?: string; message?: string }>) {
+          if (item?.field && item?.message) {
+            mapped[item.field] = mapped[item.field]
+              ? `${mapped[item.field]} • ${item.message}`
+              : item.message;
+          }
+        }
+        if (Object.keys(mapped).length > 0) {
+          setFieldErrors(mapped);
+          return;
+        }
+      }
       setError(err instanceof Error ? err.message : 'Registration failed. Please try again.');
     } finally {
       setLoading(false);
@@ -143,9 +172,14 @@ export const RegisterView: React.FC = () => {
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="e.g. Alex Morgan"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-200 outline-none text-sm"
+                    className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border bg-slate-50/60 focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-200 outline-none text-sm ${
+                      fieldErrors.fullName ? 'border-red-300' : 'border-slate-200'
+                    }`}
                   />
                 </div>
+                {fieldErrors.fullName && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">{fieldErrors.fullName}</p>
+                )}
               </div>
 
               <div>
@@ -161,9 +195,14 @@ export const RegisterView: React.FC = () => {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="alex@university.edu"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-200 outline-none text-sm"
+                    className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border bg-slate-50/60 focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-200 outline-none text-sm ${
+                      fieldErrors.email ? 'border-red-300' : 'border-slate-200'
+                    }`}
                   />
                 </div>
+                {fieldErrors.email && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">{fieldErrors.email}</p>
+                )}
               </div>
 
               <div>
@@ -182,10 +221,17 @@ export const RegisterView: React.FC = () => {
                       value={mobileNumber}
                       onChange={(e) => setMobileNumber(e.target.value)}
                       placeholder="98765 43210"
-                      className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-200 outline-none text-sm"
+                      className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border bg-slate-50/60 focus:bg-white focus:border-violet-500 focus:ring-2 focus:ring-violet-200 outline-none text-sm ${
+                        fieldErrors.mobileNumber ? 'border-red-300' : 'border-slate-200'
+                      }`}
                     />
                   </div>
                 </div>
+                {fieldErrors.mobileNumber && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.mobileNumber}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -240,7 +286,36 @@ export const RegisterView: React.FC = () => {
                       {showConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
+                  {fieldErrors.confirmPassword && (
+                    <p className="mt-1 text-[11px] font-medium text-red-600">
+                      {fieldErrors.confirmPassword}
+                    </p>
+                  )}
                 </div>
+              </div>
+
+              {/* Password Complexity Checklist & Field Error */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {passwordChecks.map((rule) => (
+                    <span
+                      key={rule.id}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors ${
+                        rule.met
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          : 'bg-slate-50 border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      <Check
+                        className={`w-3 h-3 ${rule.met ? 'text-emerald-600' : 'text-slate-300'}`}
+                      />
+                      <span>{rule.label}</span>
+                    </span>
+                  ))}
+                </div>
+                {fieldErrors.password && (
+                  <p className="text-[11px] font-medium text-red-600">{fieldErrors.password}</p>
+                )}
               </div>
 
               <label className="flex items-start gap-2.5 text-[11px] text-slate-600 cursor-pointer pt-1">

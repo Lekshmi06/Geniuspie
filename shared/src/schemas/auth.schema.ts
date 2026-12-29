@@ -13,32 +13,59 @@ export const ONBOARDING_PERSONAS = [
 export type OnboardingPersona = (typeof ONBOARDING_PERSONAS)[number];
 export const onboardingPersonaSchema = z.enum(ONBOARDING_PERSONAS);
 
-export const registerSchema = z.object({
-  fullName: z
-    .string()
-    .trim()
-    .min(2, 'Full name must be at least 2 characters')
-    .max(100, 'Full name cannot exceed 100 characters'),
-  email: z
-    .string()
-    .trim()
-    .email('Invalid email address format')
-    .toLowerCase(),
-  mobileNumber: z
-    .string()
-    .trim()
-    .min(7, 'Mobile number must be at least 7 digits')
-    .max(20, 'Mobile number cannot exceed 20 characters'),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .max(128, 'Password cannot exceed 128 characters'),
-  dateOfBirth: z
-    .string()
-    .trim()
-    .optional(),
-  acceptedTerms: z.boolean().optional().default(true)
-});
+export const registerSchema = z
+  .object({
+    fullName: z
+      .string()
+      .trim()
+      .min(2, 'Full name must be at least 2 characters')
+      .max(100, 'Full name cannot exceed 100 characters'),
+    email: z
+      .string()
+      .trim()
+      .email('Invalid email address format')
+      .toLowerCase(),
+    mobileNumber: z
+      .string()
+      .trim()
+      .transform((val) => val.replace(/[\s\-()]/g, ''))
+      .refine(
+        (val) => /^\+?\d{10,15}$/.test(val),
+        'Mobile number must be 10 to 15 digits with an optional leading +'
+      ),
+    password: z
+      .string()
+      .min(8, 'Password must be at least 8 characters')
+      .max(128, 'Password cannot exceed 128 characters')
+      .superRefine((val, ctx) => {
+        if (!/[A-Z]/.test(val)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Password must include at least one uppercase letter'
+          });
+        }
+        if (!/[a-z]/.test(val)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Password must include at least one lowercase letter'
+          });
+        }
+        if (!/\d/.test(val)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Password must include at least one number'
+          });
+        }
+        if (!/[^A-Za-z0-9]/.test(val)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Password must include at least one symbol (e.g. @, #, $, !)'
+          });
+        }
+      }),
+    acceptedTerms: z.boolean().optional().default(true)
+  })
+  .strict();
 
 export type RegisterInput = z.infer<typeof registerSchema>;
 
