@@ -119,17 +119,30 @@ export async function registerAccount(rawBody: unknown): Promise<AuthSessionPayl
   const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
   const role: AuthRole = 'USER'; // Public signup always creates a standard USER account
 
-  const account = await AuthAccount.create({
-    fullName: input.fullName,
-    email: input.email,
-    mobileNumber: normalizedMobile,
-    passwordHash: hashPassword(input.password),
-    role,
-    isVerified: false,
-    otpCodeHash: hashOtp(otp),
-    otpExpiresAt,
-    onboardingCompleted: false
-  });
+  let account: IAuthAccountDocument;
+  try {
+    account = await AuthAccount.create({
+      fullName: input.fullName,
+      email: input.email,
+      mobileNumber: normalizedMobile,
+      passwordHash: hashPassword(input.password),
+      role,
+      isVerified: false,
+      otpCodeHash: hashOtp(otp),
+      otpExpiresAt,
+      onboardingCompleted: false
+    });
+  } catch (err) {
+    const mongoErr = err as { code?: number };
+    if (mongoErr?.code === 11000) {
+      throw new AuthServiceError(
+        409,
+        'ACCOUNT_EXISTS',
+        'An account with this email address or mobile number already exists.'
+      );
+    }
+    throw err;
+  }
 
   await upsertStudentProfile(account._id.toString(), {
     userId: account._id.toString(),

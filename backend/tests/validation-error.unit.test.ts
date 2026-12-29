@@ -220,6 +220,21 @@ async function run() {
       'Expected details to contain password field error'
     );
     console.log('  [PASS] POST /api/v1/auth/register rejects weak password with exact password details');
+
+    // 11. Malformed JSON returns 400 INVALID_JSON envelope from global Express error handler
+    const malformedRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{bad-json'
+    });
+    assert.strictEqual(malformedRes.status, 400);
+    const malformedBody = (await malformedRes.json()) as {
+      success: boolean;
+      error?: { code?: string };
+    };
+    assert.strictEqual(malformedBody.success, false);
+    assert.strictEqual(malformedBody.error?.code, 'INVALID_JSON');
+    console.log('  [PASS] Malformed JSON body returns 400 INVALID_JSON envelope');
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve()))

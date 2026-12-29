@@ -486,25 +486,36 @@ export async function getOpportunityByIdHandler(
   }
 }
 
+const refreshLiveOpportunityInputSchema = z
+  .object({
+    code: z.string().trim().optional().default(''),
+    title: z.string().trim().optional().default(''),
+    provider: z.string().trim().optional().default(''),
+    officialUrl: z.string().trim().optional().default('')
+  })
+  .refine((val) => Boolean(val.title || val.code), {
+    message: 'Scholarship code or title is required to refresh details.',
+    path: ['title']
+  });
+
 export async function refreshLiveOpportunityHandler(
   req: Request,
   res: Response
 ): Promise<void> {
   try {
-    const userId = resolveCandidateUserId(req);
-    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
-    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
-    const provider = typeof req.body?.provider === 'string' ? req.body.provider.trim() : '';
-    const officialUrl =
-      typeof req.body?.officialUrl === 'string' ? req.body.officialUrl.trim() : '';
-
-    if (!title && !code) {
+    const parsedInput = refreshLiveOpportunityInputSchema.safeParse(req.body ?? {});
+    if (!parsedInput.success) {
+      const formatted = formatZodError(parsedInput.error);
       sendApiResponse(res, 400, null, {
-        code: 'BAD_REQUEST',
-        message: 'Scholarship code or title is required to refresh details.'
+        code: 'VALIDATION_ERROR',
+        message: formatted.message,
+        details: formatted.details
       });
       return;
     }
+
+    const userId = resolveCandidateUserId(req);
+    const { code, title, provider, officialUrl } = parsedInput.data;
 
     const lastCheckedAt = new Date().toISOString();
     const todayIso = lastCheckedAt.slice(0, 10);

@@ -1,4 +1,4 @@
-import express, { Application } from 'express';
+import express, { Application, NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { getEnvConfig } from './config/env';
@@ -60,7 +60,7 @@ export const createApp = (): Application => {
     })
   );
 
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true }));
 
   // Tiered rate limiting & JWT extraction
@@ -94,6 +94,44 @@ export const createApp = (): Application => {
       error: {
         code: 'NOT_FOUND',
         message: 'The requested resource was not found on this server.'
+      }
+    });
+  });
+
+  // Global Express error handler
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const errObj = err as { status?: number; statusCode?: number; message?: string };
+    if (err instanceof SyntaxError && errObj?.status === 400 && 'body' in err) {
+      res.status(400).json({
+        success: false,
+        data: null,
+        error: {
+          code: 'INVALID_JSON',
+          message: 'Malformed JSON request body.'
+        }
+      });
+      return;
+    }
+
+    if (typeof errObj?.message === 'string' && errObj.message.includes('CORS')) {
+      res.status(403).json({
+        success: false,
+        data: null,
+        error: {
+          code: 'CORS_NOT_ALLOWED',
+          message: 'Origin is not allowed by CORS policy.'
+        }
+      });
+      return;
+    }
+
+    console.error('[Express Global Error]', err);
+    res.status(500).json({
+      success: false,
+      data: null,
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: 'An unexpected internal server error occurred.'
       }
     });
   });

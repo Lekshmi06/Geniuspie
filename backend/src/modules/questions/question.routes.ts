@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { requireAdminRole } from '../admin/admin.middleware';
 import {
   createQuestionHandler,
   listQuestionsHandler,
@@ -17,10 +18,10 @@ router.post('/submit-session', submitTestSessionHandler);
 
 // REST API Endpoints for Question Bank Management
 // Note: Authentication and Role-Based Access Controls (RBAC) are pending in future milestones.
-router.post('/', createQuestionHandler);
+router.post('/', requireAdminRole, createQuestionHandler);
 router.get('/', listQuestionsHandler);
 router.get('/:id', getQuestionByIdHandler);
-router.put('/:id', updateQuestionHandler);
-router.patch('/:id/status', updateQuestionStatusHandler);
+router.put('/:id', requireAdminRole, updateQuestionHandler);
+router.patch('/:id/status', requireAdminRole, updateQuestionStatusHandler);
 
 export default router;

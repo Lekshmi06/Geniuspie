@@ -26,7 +26,13 @@ export function resolveCandidateUserId(req: Request): string {
       return headerId.trim();
     }
   }
-  return 'demo-student';
+  if (
+    process.env.NODE_ENV === 'test' ||
+    process.env.NODE_ENV === 'development'
+  ) {
+    return 'demo-student';
+  }
+  return '';
 }
 
 export async function getMyProfileHandler(req: Request, res: Response): Promise<void> {
