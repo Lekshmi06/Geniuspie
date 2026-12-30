@@ -32,7 +32,7 @@ export function resolveCandidateUserId(req: Request): string {
   ) {
     return 'demo-student';
   }
-  return '';
+  throw new Error('Authentication is required to resolve user identity.');
 }
 
 export async function getMyProfileHandler(req: Request, res: Response): Promise<void> {
@@ -121,9 +121,13 @@ export async function updateTrackerStatusHandler(req: Request, res: Response): P
     sendApiResponse(res, 200, { item: updated.toJSON() });
   } catch (err) {
     if (err instanceof MissingMandatoryDocumentsError) {
-      sendApiResponse(res, 400, { missingDocuments: err.missingDocuments } as unknown as null, {
+      sendApiResponse(res, 400, null, {
         code: err.code,
-        message: err.message
+        message: err.message,
+        details: err.missingDocuments.map((doc) => ({
+          field: 'missingDocuments',
+          message: doc
+        }))
       });
       return;
     }

@@ -1,41 +1,50 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AiCounsellingFocusArea,
+  AiCounsellingMessageDTO,
+  AiCounsellingSessionSummaryDTO,
+  CounsellingBookingDTO,
+  ExpertCounselorDTO
+} from '@geniuspie/shared';
 import {
-  ArrowLeft,
-  ArrowRight,
-  BarChart3,
+  Bot,
   Briefcase,
   Calendar,
   CheckCircle2,
   CheckSquare,
   GraduationCap,
   Heart,
-  Landmark,
+  Loader2,
+  MessageSquarePlus,
   Phone,
+  Send,
   Sparkles,
   Square,
-  TrendingUp,
   Video
 } from 'lucide-react';
 import {
-  AiAnalyticsReport,
-  AiIntakePayload,
-  buildMockAiAnalyticsReport,
   buildMockCareerReport,
   buildMockPostSessionReport,
   CAREER_QUIZ_QUESTIONS,
   CareerAnalyticsReport,
   CounsellingMode,
   EXPERT_SPECIALIZATIONS,
-  ExpertBookingRecord,
   ExpertCounselor,
   ExpertSpecialization,
-  loadExpertBookings,
-  loadSavedExpertIds,
-  MOCK_EXPERT_COUNSELORS,
-  PostSessionAnalyticsReport,
-  saveExpertBookings,
-  saveSavedExpertIds
+  PostSessionAnalyticsReport
 } from '../data/mockCounselling';
+import {
+  cancelCounsellingBooking,
+  fetchCounsellingExperts,
+  fetchMyCounsellingBookings,
+  fetchSavedExperts,
+  getAiCounsellingSession,
+  getAiCounsellingSessions,
+  removeSavedCounsellingExpert,
+  saveCounsellingExpert,
+  sendAiCounsellingMessage
+} from '../api/counselling.api';
+import { ApiClientError } from '../api/unified-os.api';
 import { ExpertCard } from '../components/counselling/ExpertCard';
 import { SlotBookingDrawer } from '../components/counselling/SlotBookingDrawer';
 import { useAuth } from '../context/AuthContext';
@@ -46,23 +55,48 @@ interface ConsultationViewProps {
   initialMode?: CounsellingMode;
 }
 
-const AI_FIELDS = [
-  'Computer Science & AI',
-  'Data Science & Analytics',
-  'Engineering & Robotics',
-  'Business & MBA',
-  'Healthcare & Biotech',
-  'Law & Public Policy'
+const AI_COUNSELLING_STARTERS: Array<{ label: string; prompt: string }> = [
+  {
+    label: 'Explore study abroad options',
+    prompt: "I'm exploring Master's programs abroad in Computer Science and want help narrowing countries."
+  },
+  {
+    label: 'Scholarship & funding plan',
+    prompt: 'I need help finding scholarships and planning my budget for an undergraduate degree.'
+  },
+  {
+    label: 'Visa or final shortlist help',
+    prompt: 'I am stressed about my visa application and final university shortlist—can you help me decide?'
+  }
 ];
 
-const AI_BUDGETS = [
-  'Under INR 5 Lakhs / yr',
-  'INR 5–15 Lakhs / yr',
-  'INR 15–30 Lakhs / yr',
-  'Full Scholarship / Public Tuition Only'
-];
-
-const AI_STUDY_MODES = ['On Campus (Full-Time)', 'Hybrid', 'Online / Flexible'];
+function mapExpertDtoToCardModel(dto: ExpertCounselorDTO): ExpertCounselor {
+  return {
+    id: dto.expertId,
+    category: dto.category,
+    name: dto.name,
+    title: dto.title,
+    affiliation: dto.affiliation,
+    experienceYears: dto.experienceYears,
+    credential: dto.credential,
+    specialization: (dto.specializations[0] || 'Abroad Admissions') as ExpertCounselor['specialization'],
+    specializationTags: dto.specializations,
+    rating: dto.rating.toFixed(2),
+    starRating: dto.rating,
+    reviews: dto.reviewCount,
+    ratingPercent: dto.ratingPercent,
+    consultCount: dto.consultCount,
+    languages: dto.languages,
+    mrp: dto.mrpInr,
+    price: dto.feeInr,
+    discountPercent: dto.discountPercent,
+    nextAvailable: dto.nextAvailable,
+    availableSlots: dto.availableSlots,
+    dateSlots: [{ dateLabel: 'Today', times: dto.availableSlots }],
+    avatarBg: dto.avatarBg,
+    bio: dto.bio
+  };
+}
 
 export const ConsultationView: React.FC<ConsultationViewProps> = ({
   onNavigate,
@@ -91,52 +125,183 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
     setExpertReport(null);
   }, [initialMode]);
 
-  // Mode 1: AI Counselling (5-step intake)
-  const [aiStep, setAiStep] = useState<number>(1);
-  const [aiIntake, setAiIntake] = useState<AiIntakePayload>({
-    interestField: 'Computer Science & AI',
-    budgetRange: 'INR 5–15 Lakhs / yr',
-    studyMode: 'On Campus (Full-Time)',
-    scope: 'Abroad',
-    preferredLocation: 'Germany / Europe'
-  });
-  const [aiReport, setAiReport] = useState<AiAnalyticsReport | null>(null);
+  // Mode 1: AI Counselling (MongoDB-backed multi-turn counselor)
+  const [aiSessionId, setAiSessionId] = useState<string | null>(null);
+  const [aiFocusArea, setAiFocusArea] = useState<AiCounsellingFocusArea>('GENERAL');
+  const [aiMessages, setAiMessages] = useState<AiCounsellingMessageDTO[]>([]);
+  const [aiSessions, setAiSessions] = useState<AiCounsellingSessionSummaryDTO[]>([]);
+  const [aiInput, setAiInput] = useState<string>('');
+  const [aiSending, setAiSending] = useState<boolean>(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiHandoff, setAiHandoff] = useState<{
+    shouldHandoffToExpert: boolean;
+    handoffReason?: string;
+    suggestedExperts: ExpertCounselor[];
+    summaryForBooking?: string;
+  } | null>(null);
+  const aiChatEndRef = useRef<HTMLDivElement | null>(null);
+  const [bookingPrefill, setBookingPrefill] = useState<{
+    topic?: string;
+    notes?: string;
+  } | null>(null);
 
   // Mode 2: Expert Counselling (1-on-1 flow)
   const [selectedSpec, setSelectedSpec] = useState<ExpertSpecialization>('All');
   const [expertListFilter, setExpertListFilter] = useState<'all' | 'bookings' | 'saved'>('all');
-  const [savedExpertIds, setSavedExpertIds] = useState<string[]>(() =>
-    loadSavedExpertIds(activeUserId)
-  );
-  const [bookings, setBookings] = useState<ExpertBookingRecord[]>(() =>
-    loadExpertBookings(activeUserId)
-  );
+  const [expertsList, setExpertsList] = useState<ExpertCounselor[]>([]);
+  const [expertsLoading, setExpertsLoading] = useState<boolean>(false);
+  const [savedExpertIds, setSavedExpertIds] = useState<string[]>([]);
+  const [bookings, setBookings] = useState<CounsellingBookingDTO[]>([]);
   const [bookingCounselor, setBookingCounselor] = useState<ExpertCounselor | null>(null);
-  const [rescheduleTarget, setRescheduleTarget] = useState<ExpertBookingRecord | null>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<CounsellingBookingDTO | null>(null);
   const [expertReport, setExpertReport] = useState<PostSessionAnalyticsReport | null>(null);
   const [checkedActionIds, setCheckedActionIds] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    setSavedExpertIds(loadSavedExpertIds(activeUserId));
-    setBookings(loadExpertBookings(activeUserId));
-    setBookingCounselor(null);
-    setRescheduleTarget(null);
-    setExpertReport(null);
-    setExpertListFilter('all');
-  }, [activeUserId]);
+  const [counsellingError, setCounsellingError] = useState<string | null>(null);
 
   // Mode 3: Career Guidance Counselling (quiz flow)
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [careerReport, setCareerReport] = useState<CareerAnalyticsReport | null>(null);
 
-  const categoryExperts = useMemo(
-    () => MOCK_EXPERT_COUNSELORS.filter((c) => c.category === expertTab),
-    [expertTab]
-  );
+  const loadExpertsAndUserState = useCallback(async () => {
+    setExpertsLoading(true);
+    setCounsellingError(null);
+    try {
+      const expertsRes = await fetchCounsellingExperts({ category: expertTab });
+      setExpertsList(expertsRes.experts.map(mapExpertDtoToCardModel));
+    } catch (err) {
+      setCounsellingError(
+        err instanceof Error ? err.message : 'Failed to load counselling experts.'
+      );
+    } finally {
+      setExpertsLoading(false);
+    }
+
+    if (user?.id) {
+      try {
+        const [bookingsRes, savedRes, aiSessionsRes] = await Promise.all([
+          fetchMyCounsellingBookings(),
+          fetchSavedExperts(),
+          getAiCounsellingSessions()
+        ]);
+        setBookings(bookingsRes.bookings);
+        setSavedExpertIds(savedRes.savedExperts.map((s) => s.expertId));
+        setAiSessions(aiSessionsRes.sessions);
+      } catch {
+        // Keep existing state if user-scoped fetch fails transiently
+      }
+    } else {
+      setBookings([]);
+      setSavedExpertIds([]);
+      setAiSessions([]);
+    }
+  }, [expertTab, user?.id]);
+
+  useEffect(() => {
+    void loadExpertsAndUserState();
+  }, [loadExpertsAndUserState]);
+
+  useEffect(() => {
+    setBookingCounselor(null);
+    setRescheduleTarget(null);
+    setBookingPrefill(null);
+    setExpertReport(null);
+    setExpertListFilter('all');
+    setAiSessionId(null);
+    setAiMessages([]);
+    setAiHandoff(null);
+    setAiError(null);
+  }, [activeUserId]);
+
+  useEffect(() => {
+    if (activeMode === 'ai' && aiMessages.length > 0) {
+      aiChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [activeMode, aiMessages.length]);
+
+  const handleStartNewAiSession = () => {
+    setAiSessionId(null);
+    setAiMessages([]);
+    setAiHandoff(null);
+    setAiError(null);
+  };
+
+  const handleSelectAiSession = async (sessionId: string) => {
+    setAiError(null);
+    try {
+      const res = await getAiCounsellingSession(sessionId);
+      setAiSessionId(res.session.sessionId);
+      setAiFocusArea(res.session.focusArea);
+      setAiMessages(res.session.messages);
+      setAiHandoff(null);
+    } catch (err) {
+      setAiError(
+        err instanceof ApiClientError ? err.message : 'Unable to load counselling session.'
+      );
+    }
+  };
+
+  const handleSendAiMessage = async (textOverride?: string) => {
+    const text = (textOverride ?? aiInput).trim();
+    if (!text || aiSending) return;
+    if (!user?.id) {
+      setAiError('Please sign in to chat with the AI Counselor.');
+      return;
+    }
+
+    const optimisticUserMsg: AiCounsellingMessageDTO = {
+      role: 'user',
+      content: text,
+      timestamp: new Date().toISOString()
+    };
+    setAiMessages((prev) => [...prev, optimisticUserMsg]);
+    if (!textOverride) setAiInput('');
+    setAiSending(true);
+    setAiError(null);
+
+    try {
+      const res = await sendAiCounsellingMessage({
+        ...(aiSessionId ? { sessionId: aiSessionId } : {}),
+        message: text,
+        focusArea: aiFocusArea
+      });
+      setAiSessionId(res.sessionId);
+      const assistantMsg: AiCounsellingMessageDTO = {
+        role: 'assistant',
+        content: res.reply,
+        timestamp: new Date().toISOString()
+      };
+      setAiMessages((prev) => [...prev, assistantMsg]);
+      if (res.shouldHandoffToExpert && res.suggestedExperts.length > 0) {
+        setAiHandoff({
+          shouldHandoffToExpert: true,
+          handoffReason: res.handoffReason,
+          suggestedExperts: res.suggestedExperts.map(mapExpertDtoToCardModel),
+          summaryForBooking: res.summaryForBooking
+        });
+      }
+      getAiCounsellingSessions()
+        .then((list) => setAiSessions(list.sessions))
+        .catch(() => {});
+    } catch (err) {
+      setAiError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Failed to reach AI Counselor. Please try again.'
+      );
+    } finally {
+      setAiSending(false);
+    }
+  };
+
+  const categoryExperts = expertsList;
 
   const filteredCounselors = useMemo(() => {
     if (expertTab === 'career' || selectedSpec === 'All') return categoryExperts;
-    return categoryExperts.filter((c) => c.specialization === selectedSpec);
+    return categoryExperts.filter(
+      (c) =>
+        c.specialization === selectedSpec ||
+        c.specializationTags.some((t) => t.toLowerCase().includes(selectedSpec.toLowerCase()))
+    );
   }, [categoryExperts, expertTab, selectedSpec]);
 
   const savedExpertsInTab = useMemo(
@@ -149,53 +314,64 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
     [bookings, expertTab]
   );
 
-  const handleToggleSaveExpert = (expertId: string) => {
-    setSavedExpertIds((prev) => {
-      const next = prev.includes(expertId)
-        ? prev.filter((id) => id !== expertId)
-        : [...prev, expertId];
-      saveSavedExpertIds(next, activeUserId);
-      return next;
-    });
+  const handleToggleSaveExpert = async (expertId: string) => {
+    if (!user?.id) {
+      setCounsellingError('Please sign in to save experts for later.');
+      return;
+    }
+    const alreadySaved = savedExpertIds.includes(expertId);
+    setSavedExpertIds((prev) =>
+      alreadySaved ? prev.filter((id) => id !== expertId) : [...prev, expertId]
+    );
+    try {
+      if (alreadySaved) {
+        await removeSavedCounsellingExpert(expertId);
+      } else {
+        await saveCounsellingExpert(expertId);
+      }
+    } catch (err) {
+      setSavedExpertIds((prev) =>
+        alreadySaved ? [...prev, expertId] : prev.filter((id) => id !== expertId)
+      );
+      setCounsellingError(err instanceof Error ? err.message : 'Failed to update saved expert.');
+    }
   };
 
-  const handleBookingConfirmed = (record: ExpertBookingRecord) => {
+  const handleBookingConfirmed = (record: CounsellingBookingDTO) => {
     setBookings((prev) => {
       const exists = prev.some((b) => b.bookingId === record.bookingId);
-      const next = exists
+      return exists
         ? prev.map((b) => (b.bookingId === record.bookingId ? record : b))
         : [record, ...prev];
-      saveExpertBookings(next, activeUserId);
-      return next;
     });
   };
 
-  const handleCancelBooking = (bookingId: string) => {
-    setBookings((prev) => {
-      const next = prev.map((b) =>
-        b.bookingId === bookingId ? { ...b, status: 'cancelled' as const } : b
+  const handleCancelBooking = async (bookingId: string) => {
+    try {
+      const res = await cancelCounsellingBooking(bookingId);
+      setBookings((prev) =>
+        prev.map((b) => (b.bookingId === bookingId ? res.booking : b))
       );
-      saveExpertBookings(next, activeUserId);
-      return next;
-    });
+    } catch (err) {
+      setCounsellingError(err instanceof Error ? err.message : 'Failed to cancel booking.');
+    }
   };
 
-  const handleRescheduleBooking = (booking: ExpertBookingRecord) => {
-    const expert = MOCK_EXPERT_COUNSELORS.find((c) => c.id === booking.expertId);
+  const handleRescheduleBooking = (booking: CounsellingBookingDTO) => {
+    const expert = expertsList.find((c) => c.id === booking.expertId);
     if (!expert) return;
     setRescheduleTarget(booking);
     setBookingCounselor(expert);
   };
 
-  const handleViewBookingReport = (booking: ExpertBookingRecord) => {
-    const expert =
-      MOCK_EXPERT_COUNSELORS.find((c) => c.id === booking.expertId) ?? MOCK_EXPERT_COUNSELORS[0];
+  const handleViewBookingReport = (booking: CounsellingBookingDTO) => {
+    const expert = expertsList.find((c) => c.id === booking.expertId) ?? expertsList[0];
     if (!expert) return;
     setExpertReport(
       buildMockPostSessionReport(
         expert,
-        `${booking.dateLabel}, ${booking.timeSlot} (${
-          booking.mode === 'audio' ? 'Audio Call' : 'Video Call'
+        `${booking.slotDate}, ${booking.slotTime} (${
+          booking.mode === 'AUDIO' ? 'Audio Call' : 'Video Call'
         })`
       )
     );
@@ -210,324 +386,224 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-10">
       {/* ================================================================ */}
-      {/* MODE 1: AI COUNSELLING (INSTANT FLOW)                            */}
+      {/* MODE 1: AI COUNSELLING (MULTI-TURN MONGODB CHAT)                 */}
       {/* ================================================================ */}
       {activeMode === 'ai' && (
-        <div className="space-y-6">
-          {!aiReport ? (
-            <div className="bg-white rounded-3xl border border-violet-200/80 p-5 sm:p-7 shadow-xs space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
-                <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-violet-700">
-                    Step {aiStep} of 5
-                  </span>
-                  <h3 className="text-lg font-extrabold text-indigo-950">
-                    {aiStep === 1 && 'What is your primary Interest / Field?'}
-                    {aiStep === 2 && 'What is your target annual Budget Range?'}
-                    {aiStep === 3 && 'Which Study Mode do you prefer?'}
-                    {aiStep === 4 && 'Domestic (India) or Abroad?'}
-                    {aiStep === 5 && 'Preferred Location or Country'}
-                  </h3>
-                </div>
-                <div className="flex items-center gap-1">
-                  {[1, 2, 3, 4, 5].map((s) => (
-                    <span
-                      key={s}
-                      className={`h-2 w-6 rounded-full ${
-                        s <= aiStep ? 'bg-violet-700' : 'bg-slate-200'
-                      }`}
-                    />
-                  ))}
-                </div>
+        <div className="bg-white rounded-3xl border border-violet-200/80 shadow-xs overflow-hidden flex flex-col min-h-[540px]">
+          {/* Compact Chat Header */}
+          <div className="px-5 py-4 border-b border-slate-100 bg-violet-50/40 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-violet-700 text-white flex items-center justify-center shrink-0">
+                <Bot className="w-5 h-5" />
               </div>
-
-              {aiStep === 1 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {AI_FIELDS.map((field) => (
-                    <button
-                      key={field}
-                      type="button"
-                      onClick={() => setAiIntake((p) => ({ ...p, interestField: field }))}
-                      className={`p-3.5 rounded-xl border text-left text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
-                        aiIntake.interestField === field
-                          ? 'bg-violet-700 text-white border-violet-700'
-                          : 'bg-slate-50 text-indigo-950 border-slate-200 hover:border-violet-300'
-                      }`}
-                    >
-                      {field}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {aiStep === 2 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {AI_BUDGETS.map((b) => (
-                    <button
-                      key={b}
-                      type="button"
-                      onClick={() => setAiIntake((p) => ({ ...p, budgetRange: b }))}
-                      className={`p-3.5 rounded-xl border text-left text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
-                        aiIntake.budgetRange === b
-                          ? 'bg-violet-700 text-white border-violet-700'
-                          : 'bg-slate-50 text-indigo-950 border-slate-200 hover:border-violet-300'
-                      }`}
-                    >
-                      {b}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {aiStep === 3 && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {AI_STUDY_MODES.map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setAiIntake((p) => ({ ...p, studyMode: m }))}
-                      className={`p-3.5 rounded-xl border text-left text-xs sm:text-sm font-bold cursor-pointer transition-colors ${
-                        aiIntake.studyMode === m
-                          ? 'bg-violet-700 text-white border-violet-700'
-                          : 'bg-slate-50 text-indigo-950 border-slate-200 hover:border-violet-300'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {aiStep === 4 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {(['Abroad', 'Domestic'] as const).map((sc) => (
-                    <button
-                      key={sc}
-                      type="button"
-                      onClick={() =>
-                        setAiIntake((p) => ({
-                          ...p,
-                          scope: sc,
-                          preferredLocation: sc === 'Abroad' ? 'Germany / UK' : 'Kerala / Bengaluru'
-                        }))
-                      }
-                      className={`p-4 rounded-xl border text-left cursor-pointer transition-colors ${
-                        aiIntake.scope === sc
-                          ? 'bg-violet-700 text-white border-violet-700'
-                          : 'bg-slate-50 text-indigo-950 border-slate-200 hover:border-violet-300'
-                      }`}
-                    >
-                      <div className="text-sm font-extrabold">
-                        {sc === 'Abroad' ? 'Study Abroad' : 'Domestic (India)'}
-                      </div>
-                      <div
-                        className={`text-xs mt-1 ${
-                          aiIntake.scope === sc ? 'text-violet-100' : 'text-slate-500'
-                        }`}
-                      >
-                        {sc === 'Abroad'
-                          ? 'Germany, UK, Canada, Japan, Ireland & USA'
-                          : 'Kerala (CUSAT/KEAM), IITs, NITs & Central Universities'}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {aiStep === 5 && (
-                <div className="space-y-3">
-                  <label className="text-xs font-bold text-slate-600 block">
-                    Enter Preferred Country / City / State
-                  </label>
-                  <input
-                    type="text"
-                    value={aiIntake.preferredLocation}
-                    onChange={(e) =>
-                      setAiIntake((p) => ({ ...p, preferredLocation: e.target.value }))
-                    }
-                    placeholder="e.g., Germany, UK, Canada or Kerala"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-indigo-950 focus:outline-none focus:ring-2 focus:ring-violet-600"
-                  />
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  disabled={aiStep === 1}
-                  onClick={() => setAiStep((s) => Math.max(1, s - 1))}
-                  className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Previous</span>
-                </button>
-
-                {aiStep < 5 ? (
-                  <button
-                    type="button"
-                    onClick={() => setAiStep((s) => Math.min(5, s + 1))}
-                    className="px-5 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span>Next Step</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setAiReport(buildMockAiAnalyticsReport(aiIntake))}
-                    className="px-5 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Generate AI Analytics Report</span>
-                  </button>
-                )}
+              <div>
+                <h2 className="text-sm sm:text-base font-extrabold text-indigo-950">
+                  AI Counselling
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  AI guidance helps you explore options, though it won&apos;t replace a human counselor for final decisions.
+                </p>
               </div>
             </div>
-          ) : (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-violet-50/70 border border-violet-200 rounded-2xl p-4">
-                <div>
-                  <span className="text-[11px] font-bold uppercase text-violet-700">
-                    AI Counselling Analytics
-                  </span>
-                  <h3 className="text-base font-extrabold text-indigo-950">
-                    {aiReport.intake.interestField} • {aiReport.intake.scope} (
-                    {aiReport.intake.preferredLocation})
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAiReport(null);
-                    setAiStep(1);
+
+            <div className="flex flex-wrap items-center gap-2">
+              {aiSessions.length > 0 && (
+                <select
+                  value={aiSessionId || ''}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      void handleSelectAiSession(e.target.value);
+                    } else {
+                      handleStartNewAiSession();
+                    }
                   }}
-                  className="px-3.5 py-2 rounded-xl bg-white border border-violet-200 text-xs font-bold text-violet-700 cursor-pointer"
+                  aria-label="Past AI counselling sessions"
+                  className="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-700 max-w-[190px]"
                 >
-                  Re-run 5-Step Intake
-                </button>
-              </div>
+                  <option value="">New session</option>
+                  {aiSessions.map((s) => (
+                    <option key={s.sessionId} value={s.sessionId}>
+                      {s.focusArea}: {s.lastMessagePreview.slice(0, 28) || 'Session'}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={handleStartNewAiSession}
+                className="px-3 py-1.5 rounded-xl bg-white border border-violet-200 hover:bg-violet-50 text-violet-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <MessageSquarePlus className="w-3.5 h-3.5" />
+                <span>New Chat</span>
+              </button>
+            </div>
+          </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* Match Score % across Top 3 Clusters */}
-                <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
-                  <div className="flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4 text-violet-700" />
-                    <h4 className="text-base font-extrabold text-indigo-950">
-                      Top 3 Degree / Career Clusters
-                    </h4>
-                  </div>
-                  <div className="space-y-4">
-                    {aiReport.clusters.map((c) => (
-                      <div key={c.name} className="space-y-1.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-bold text-indigo-950">{c.name}</span>
-                          <span className="font-extrabold text-violet-700">{c.matchScore}%</span>
-                        </div>
-                        <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-violet-700"
-                            style={{ width: `${c.matchScore}%` }}
-                          />
-                        </div>
-                        <p className="text-[11px] text-slate-500">{c.summary}</p>
-                      </div>
-                    ))}
-                  </div>
+          {/* Focus Area Selector */}
+          <div className="px-5 py-2.5 border-b border-slate-100 flex flex-wrap items-center gap-1.5 bg-white">
+            <span className="text-[11px] font-bold text-slate-400 mr-1">Focus:</span>
+            {(['GENERAL', 'ADMISSIONS', 'SCHOLARSHIPS', 'CAREER'] as const).map((area) => (
+              <button
+                key={area}
+                type="button"
+                onClick={() => setAiFocusArea(area)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                  aiFocusArea === area
+                    ? 'bg-violet-700 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-violet-50'
+                }`}
+              >
+                {area === 'GENERAL'
+                  ? 'General'
+                  : area === 'ADMISSIONS'
+                    ? 'Admissions'
+                    : area === 'SCHOLARSHIPS'
+                      ? 'Scholarships'
+                      : 'Career'}
+              </button>
+            ))}
+          </div>
+
+          {/* Message Thread */}
+          <div className="flex-1 p-5 space-y-4 overflow-y-auto max-h-[480px] bg-slate-50/40">
+            {aiMessages.length === 0 ? (
+              <div className="py-8 text-center space-y-4 max-w-lg mx-auto">
+                <div className="w-12 h-12 rounded-2xl bg-violet-100 text-violet-700 flex items-center justify-center mx-auto">
+                  <Sparkles className="w-6 h-6" />
                 </div>
-
-                {/* ROI vs Tuition vs Job Demand */}
-                <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <TrendingUp className="w-4 h-4 text-violet-700" />
-                      <h4 className="text-base font-extrabold text-indigo-950">
-                        ROI vs. Tuition vs. Job Demand
-                      </h4>
-                    </div>
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold">
-                      Payback: {aiReport.roiComparison.paybackYears}
-                    </span>
-                  </div>
-                  <div className="space-y-3 text-xs">
-                    {[
-                      {
-                        label: 'Estimated ROI Score',
-                        val: aiReport.roiComparison.roiScore,
-                        color: 'bg-emerald-500'
-                      },
-                      {
-                        label: 'Tuition Cost Index (Lower = More Affordable)',
-                        val: aiReport.roiComparison.tuitionIndex,
-                        color: 'bg-amber-500'
-                      },
-                      {
-                        label: 'Global Job Demand',
-                        val: aiReport.roiComparison.jobDemandIndex,
-                        color: 'bg-violet-700'
-                      }
-                    ].map((metric) => (
-                      <div key={metric.label} className="space-y-1">
-                        <div className="flex justify-between font-semibold text-slate-700">
-                          <span>{metric.label}</span>
-                          <span>{metric.val}/100</span>
-                        </div>
-                        <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${metric.color}`}
-                            style={{ width: `${metric.val}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="text-xs text-slate-600 bg-violet-50/70 border border-violet-100 rounded-xl p-3">
-                    {aiReport.roiComparison.highlight}
+                <div className="space-y-1">
+                  <h3 className="text-base font-extrabold text-indigo-950">
+                    Start a Conversation
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Ask about university shortlists, scholarships, career pivots, or visa steps—we&apos;ll work through it step by step.
                   </p>
                 </div>
-              </div>
-
-              {/* Recommended Courses Shortlist */}
-              <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
-                <h4 className="text-base font-extrabold text-indigo-950">
-                  Recommended Courses Shortlist ({aiReport.recommendedCourses.length})
-                </h4>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {aiReport.recommendedCourses.map((course) => (
-                    <div
-                      key={course.id}
-                      className="rounded-2xl border border-violet-100 bg-slate-50/70 p-4 flex flex-col justify-between space-y-3"
+                <div className="flex flex-wrap justify-center gap-2">
+                  {AI_COUNSELLING_STARTERS.map((starter) => (
+                    <button
+                      key={starter.label}
+                      type="button"
+                      onClick={() => void handleSendAiMessage(starter.prompt)}
+                      className="px-3.5 py-2 rounded-xl bg-white border border-violet-200 hover:border-violet-400 hover:bg-violet-50/50 text-xs font-semibold text-indigo-950 cursor-pointer transition-colors"
                     >
-                      <div className="space-y-1.5">
-                        <h5 className="text-sm font-extrabold text-indigo-950">{course.title}</h5>
-                        <p className="text-xs font-semibold text-violet-700">
-                          {course.university} • {course.location}
+                      {starter.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              aiMessages.map((msg, idx) => (
+                <div
+                  key={`${msg.timestamp}-${idx}`}
+                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed ${
+                      msg.role === 'user'
+                        ? 'bg-violet-700 text-white rounded-br-xs'
+                        : 'bg-white border border-slate-200 text-slate-800 rounded-bl-xs shadow-2xs'
+                    }`}
+                  >
+                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                  </div>
+                </div>
+              ))
+            )}
+
+            {aiSending && (
+              <div className="flex justify-start">
+                <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 text-xs text-slate-500 inline-flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-700" />
+                  <span>Thinking...</span>
+                </div>
+              </div>
+            )}
+
+            {/* Inline Expert Handoff Cards */}
+            {aiHandoff?.shouldHandoffToExpert && aiHandoff.suggestedExperts.length > 0 && (
+              <div className="rounded-2xl border border-violet-200 bg-violet-50/70 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700">
+                      Recommended Human Specialists
+                    </span>
+                    {aiHandoff.handoffReason && (
+                      <p className="text-xs text-slate-700 font-medium mt-0.5">
+                        {aiHandoff.handoffReason}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {aiHandoff.suggestedExperts.map((expert) => (
+                    <div
+                      key={expert.id}
+                      className="bg-white rounded-xl border border-violet-200/80 p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <h4 className="text-xs font-extrabold text-slate-900 truncate">
+                          {expert.name}
+                        </h4>
+                        <p className="text-[11px] text-slate-500 truncate">{expert.title}</p>
+                        <p className="text-[11px] font-bold text-violet-700 mt-0.5">
+                          ₹{expert.price.toLocaleString()} &bull; {expert.starRating.toFixed(1)}★
                         </p>
-                        <p className="text-xs text-slate-600">Tuition: {course.tuition}</p>
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {course.whyFitsTags.map((tag) => (
-                            <span
-                              key={tag}
-                              className="px-2 py-0.5 rounded-full bg-white border border-violet-200 text-[10px] font-bold text-violet-800"
-                            >
-                              {tag}
-                            </span>
-                          ))}
-                        </div>
                       </div>
                       <button
                         type="button"
-                        onClick={() => onNavigate?.('admissions')}
-                        className="w-full py-2 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        onClick={() => {
+                          setRescheduleTarget(null);
+                          setBookingPrefill({
+                            topic: `${aiFocusArea} Consultation`,
+                            notes: aiHandoff.summaryForBooking
+                          });
+                          setBookingCounselor(expert);
+                        }}
+                        className="px-3 py-2 rounded-lg bg-violet-700 hover:bg-violet-800 text-white text-[11px] font-bold shrink-0 cursor-pointer"
                       >
-                        <Landmark className="w-3.5 h-3.5" />
-                        <span>View in Admissions</span>
+                        Book Expert
                       </button>
                     </div>
                   ))}
                 </div>
               </div>
+            )}
+
+            <div ref={aiChatEndRef} />
+          </div>
+
+          {aiError && (
+            <div className="mx-5 mb-2 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs text-rose-700 font-medium">
+              {aiError}
             </div>
           )}
+
+          {/* Input Bar */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSendAiMessage();
+            }}
+            className="p-4 border-t border-slate-100 bg-white flex items-center gap-2"
+          >
+            <input
+              type="text"
+              value={aiInput}
+              onChange={(e) => setAiInput(e.target.value)}
+              placeholder="Ask your counselor anything (e.g., German MS deadlines, visa prep, career pivot)..."
+              disabled={aiSending}
+              className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-600 focus:bg-white disabled:opacity-60"
+            />
+            <button
+              type="submit"
+              disabled={aiSending || !aiInput.trim()}
+              className="px-4 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              <Send className="w-4 h-4" />
+              <span>Send</span>
+            </button>
+          </form>
         </div>
       )}
 
@@ -623,7 +699,17 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                 </div>
               </div>
 
-              {expertListFilter === 'bookings' ? (
+              {counsellingError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-2.5 text-xs text-rose-700 font-medium">
+                  {counsellingError}
+                </div>
+              )}
+
+              {expertsLoading ? (
+                <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs text-slate-500 font-medium">
+                  Loading verified specialists...
+                </div>
+              ) : expertListFilter === 'bookings' ? (
                 bookingsInTab.length === 0 ? (
                   <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3">
                     <Calendar className="w-8 h-8 text-violet-400 mx-auto" />
@@ -650,17 +736,17 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                         .map((p) => p[0]?.toUpperCase() || '')
                         .join('');
                       const statusBadge =
-                        booking.status === 'completed'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : booking.status === 'cancelled'
-                            ? 'bg-rose-100 text-rose-700'
+                        booking.status === 'CANCELLED'
+                          ? 'bg-rose-100 text-rose-700'
+                          : booking.status === 'RESCHEDULED'
+                            ? 'bg-amber-100 text-amber-800'
                             : 'bg-violet-100 text-violet-800';
                       const statusLabel =
-                        booking.status === 'completed'
-                          ? 'Completed'
-                          : booking.status === 'cancelled'
-                            ? 'Cancelled'
-                            : 'Upcoming';
+                        booking.status === 'CANCELLED'
+                          ? 'Cancelled'
+                          : booking.status === 'RESCHEDULED'
+                            ? 'Rescheduled'
+                            : 'Confirmed';
 
                       return (
                         <div
@@ -694,27 +780,27 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 text-xs">
                             <span className="font-bold text-slate-800 inline-flex items-center gap-1.5">
                               <Calendar className="w-3.5 h-3.5 text-violet-700" />
-                              {booking.dateLabel}, {booking.timeSlot}
+                              {booking.slotDate}, {booking.slotTime}
                             </span>
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 font-semibold">
-                              {booking.mode === 'audio' ? (
+                              {booking.mode === 'AUDIO' ? (
                                 <Phone className="w-3 h-3 text-emerald-700" />
                               ) : (
                                 <Video className="w-3 h-3 text-emerald-700" />
                               )}
-                              {booking.mode === 'audio' ? 'Audio Call' : 'Video Call'}
+                              {booking.mode === 'AUDIO' ? 'Audio Call' : 'Video Call'}
                             </span>
                             <span className="font-extrabold text-slate-900">
-                              ₹{booking.amountPaid.toLocaleString()}
+                              ₹{booking.finalFeeInr.toLocaleString()}
                             </span>
                           </div>
 
                           <div className="flex flex-wrap items-center justify-end gap-2">
-                            {booking.status === 'upcoming' && (
+                            {booking.status !== 'CANCELLED' && (
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => handleCancelBooking(booking.bookingId)}
+                                  onClick={() => void handleCancelBooking(booking.bookingId)}
                                   className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-xs font-bold cursor-pointer"
                                 >
                                   Cancel
@@ -726,16 +812,14 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                                 >
                                   Reschedule
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleViewBookingReport(booking)}
+                                  className="px-3.5 py-1.5 rounded-lg bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold cursor-pointer"
+                                >
+                                  View Report
+                                </button>
                               </>
-                            )}
-                            {booking.status === 'completed' && (
-                              <button
-                                type="button"
-                                onClick={() => handleViewBookingReport(booking)}
-                                className="px-3.5 py-1.5 rounded-lg bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold cursor-pointer"
-                              >
-                                View Report
-                              </button>
                             )}
                           </div>
                         </div>
@@ -908,28 +992,6 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
             </div>
           )}
 
-          {/* Slide-Over Booking Drawer */}
-          <SlotBookingDrawer
-            expert={bookingCounselor}
-            rescheduleBooking={rescheduleTarget}
-            onClose={() => {
-              setBookingCounselor(null);
-              setRescheduleTarget(null);
-            }}
-            onBookingConfirmed={handleBookingConfirmed}
-            onViewBookings={() => setExpertListFilter('bookings')}
-            onProceedToReport={(booking) => {
-              setExpertReport(
-                buildMockPostSessionReport(
-                  booking.expert,
-                  `${booking.dateLabel}, ${booking.timeSlot} (${booking.consultMode})`
-                )
-              );
-              setBookingCounselor(null);
-              setRescheduleTarget(null);
-              setCheckedActionIds({});
-            }}
-          />
         </div>
       )}
 
@@ -1100,6 +1162,37 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
           )}
         </div>
       )}
+
+      {/* Slide-Over Booking Drawer (shared by AI Counselling handoff & Expert tabs) */}
+      <SlotBookingDrawer
+        expert={bookingCounselor}
+        rescheduleBooking={rescheduleTarget}
+        initialTopic={bookingPrefill?.topic}
+        initialNotes={bookingPrefill?.notes}
+        onClose={() => {
+          setBookingCounselor(null);
+          setRescheduleTarget(null);
+          setBookingPrefill(null);
+        }}
+        onBookingConfirmed={handleBookingConfirmed}
+        onViewBookings={() => {
+          setExpertTab('admissions');
+          setActiveMode('expert');
+          setExpertListFilter('bookings');
+        }}
+        onProceedToReport={(booking) => {
+          setExpertReport(
+            buildMockPostSessionReport(
+              booking.expert,
+              `${booking.dateLabel}, ${booking.timeSlot} (${booking.consultMode})`
+            )
+          );
+          setBookingCounselor(null);
+          setRescheduleTarget(null);
+          setBookingPrefill(null);
+          setCheckedActionIds({});
+        }}
+      />
     </div>
   );
 };

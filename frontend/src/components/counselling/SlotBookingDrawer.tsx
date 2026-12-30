@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import type { CounsellingBookingDTO, PromoValidationDTO } from '@geniuspie/shared';
 import {
   Check,
   CheckCircle2,
@@ -10,12 +11,12 @@ import {
   Video,
   X
 } from 'lucide-react';
+import type { ExpertCounselor } from '../../data/mockCounselling';
 import {
-  ExpertBookingRecord,
-  ExpertCounselor,
-  PromoValidationResult,
-  validateMockPromoCode
-} from '../../data/mockCounselling';
+  createCounsellingBooking,
+  rescheduleCounsellingBooking,
+  validateCounsellingPromo
+} from '../../api/counselling.api';
 
 export interface ConfirmedBookingInfo {
   bookingId: string;
@@ -29,9 +30,11 @@ export interface ConfirmedBookingInfo {
 
 interface SlotBookingDrawerProps {
   expert: ExpertCounselor | null;
-  rescheduleBooking?: ExpertBookingRecord | null;
+  rescheduleBooking?: CounsellingBookingDTO | null;
+  initialTopic?: string;
+  initialNotes?: string;
   onClose: () => void;
-  onBookingConfirmed?: (booking: ExpertBookingRecord) => void;
+  onBookingConfirmed?: (booking: CounsellingBookingDTO) => void;
   onViewBookings?: () => void;
   onProceedToReport: (booking: ConfirmedBookingInfo) => void;
 }
@@ -46,21 +49,62 @@ function getInitials(name: string): string {
     .join('');
 }
 
+function buildUpcomingSlotDates(times: string[]): Array<{
+  isoDate: string;
+  dateLabel: string;
+  times: string[];
+}> {
+  const defaultTimes = times.length > 0 ? times : ['4:30 PM', '5:15 PM', '6:00 PM', '7:00 PM'];
+  const results: Array<{ isoDate: string; dateLabel: string; times: string[] }> = [];
+  const base = new Date();
+  for (let i = 0; i < 5; i++) {
+    const dt = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + i));
+    const isoDate = dt.toISOString().slice(0, 10);
+    const dayMonth = dt.toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      timeZone: 'UTC'
+    });
+    const prefix =
+      i === 0
+        ? 'Today'
+        : i === 1
+          ? 'Tomorrow'
+          : dt.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+    results.push({
+      isoDate,
+      dateLabel: `${prefix}, ${dayMonth}`,
+      times: defaultTimes
+    });
+  }
+  return results;
+}
+
 export const SlotBookingDrawer: React.FC<SlotBookingDrawerProps> = ({
   expert,
   rescheduleBooking = null,
+  initialTopic,
+  initialNotes,
   onClose,
   onBookingConfirmed,
   onViewBookings,
   onProceedToReport
 }) => {
+  const upcomingDates = useMemo(
+    () => buildUpcomingSlotDates(expert?.dateSlots[0]?.times ?? []),
+    [expert]
+  );
+
   const [selectedDateIdx, setSelectedDateIdx] = useState<number>(0);
   const [selectedTime, setSelectedTime] = useState<string>('');
   const [consultMode, setConsultMode] = useState<'Audio Call' | 'Video Call'>('Video Call');
   const [promoInput, setPromoInput] = useState<string>('');
-  const [appliedPromo, setAppliedPromo] = useState<PromoValidationResult | null>(null);
+  const [appliedPromo, setAppliedPromo] = useState<PromoValidationDTO | null>(null);
+  const [promoLoading, setPromoLoading] = useState<boolean>(false);
   const [promoError, setPromoError] = useState<string | null>(null);
   const [showDiscountBreakup, setShowDiscountBreakup] = useState<boolean>(false);
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<ConfirmedBookingInfo | null>(null);
 
   useEffect(() => {
@@ -68,26 +112,32 @@ export const SlotBookingDrawer: React.FC<SlotBookingDrawerProps> = ({
     const matchDateIdx = rescheduleBooking
       ? Math.max(
           0,
-          expert.dateSlots.findIndex((d) => d.dateLabel === rescheduleBooking.dateLabel)
+          upcomingDates.findIndex((d) => d.isoDate === rescheduleBooking.slotDate)
         )
       : 0;
     setSelectedDateIdx(matchDateIdx);
     setSelectedTime(
-      rescheduleBooking?.timeSlot || expert.dateSlots[matchDateIdx]?.times[0] || '4:30 PM'
+      rescheduleBooking?.slotTime || upcomingDates[matchDateIdx]?.times[0] || '4:30 PM'
     );
-    setConsultMode(rescheduleBooking?.mode === 'audio' ? 'Audio Call' : 'Video Call');
+    setConsultMode(rescheduleBooking?.mode === 'AUDIO' ? 'Audio Call' : 'Video Call');
     setPromoInput('');
     setAppliedPromo(null);
     setPromoError(null);
     setShowDiscountBreakup(false);
+    setSubmitting(false);
+    setSubmitError(null);
     setConfirmedBooking(null);
-  }, [expert, rescheduleBooking]);
+  }, [expert, rescheduleBooking, upcomingDates]);
 
-  const activeDate = expert?.dateSlots[selectedDateIdx] ?? expert?.dateSlots[0];
+  const activeDate = upcomingDates[selectedDateIdx] ?? upcomingDates[0];
   const mrpDiscount = expert ? Math.max(0, expert.mrp - expert.price) : 0;
-  const promoDiscount = appliedPromo?.valid ? appliedPromo.discountAmount : 0;
+  const promoDiscount = appliedPromo ? appliedPromo.discountInr : 0;
   const totalDiscount = mrpDiscount + promoDiscount;
-  const totalPayable = expert ? Math.max(0, expert.price - promoDiscount) : 0;
+  const totalPayable = expert
+    ? appliedPromo
+      ? appliedPromo.finalFeeInr
+      : expert.price
+    : 0;
 
   const bookingSlotSummary = useMemo(() => {
     if (!activeDate) return selectedTime;
@@ -96,50 +146,69 @@ export const SlotBookingDrawer: React.FC<SlotBookingDrawerProps> = ({
 
   if (!expert) return null;
 
-  const handleApplyPromo = (e: React.FormEvent) => {
+  const handleApplyPromo = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = validateMockPromoCode(promoInput, expert.price);
-    if (!res.valid) {
-      setAppliedPromo(null);
-      setPromoError(res.error || 'Invalid promo code.');
+    const code = promoInput.trim().toUpperCase();
+    if (!code) {
+      setPromoError('Enter a promo code.');
       return;
     }
+    setPromoLoading(true);
     setPromoError(null);
-    setAppliedPromo(res);
+    try {
+      const res = await validateCounsellingPromo({
+        code,
+        expertId: expert.id
+      });
+      setAppliedPromo(res);
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoError(err instanceof Error ? err.message : 'Invalid promo code.');
+    } finally {
+      setPromoLoading(false);
+    }
   };
 
-  const handleConfirm = () => {
-    const idNum = Math.floor(1000 + Math.random() * 9000);
-    const bookingId = rescheduleBooking?.bookingId || `GP-BK-${idNum}`;
-    const dateLabel = activeDate?.dateLabel || 'Today';
-    const timeSlot = selectedTime || '4:30 PM';
-    const paidAmount = rescheduleBooking ? rescheduleBooking.amountPaid : totalPayable;
+  const handleConfirm = async () => {
+    if (!activeDate || submitting) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    const mode = consultMode === 'Audio Call' ? 'AUDIO' : 'VIDEO';
+    const slotTime = selectedTime || '4:30 PM';
 
-    const record: ExpertBookingRecord = {
-      bookingId,
-      expertId: expert.id,
-      expertName: expert.name,
-      expertRole: expert.title,
-      category: expert.category,
-      dateLabel,
-      timeSlot,
-      mode: consultMode === 'Audio Call' ? 'audio' : 'video',
-      amountPaid: paidAmount,
-      promoCode: appliedPromo?.valid ? appliedPromo.code : rescheduleBooking?.promoCode,
-      status: 'upcoming',
-      createdAt: rescheduleBooking?.createdAt || new Date().toISOString()
-    };
+    try {
+      const res = rescheduleBooking
+        ? await rescheduleCounsellingBooking(rescheduleBooking.bookingId, {
+            slotDate: activeDate.isoDate,
+            slotTime,
+            mode
+          })
+        : await createCounsellingBooking({
+            expertId: expert.id,
+            slotDate: activeDate.isoDate,
+            slotTime,
+            mode,
+            ...(initialTopic ? { topic: initialTopic.slice(0, 300) } : {}),
+            ...(initialNotes ? { notes: initialNotes.slice(0, 1000) } : {}),
+            promoCode: appliedPromo?.code
+          });
 
-    onBookingConfirmed?.(record);
-    setConfirmedBooking({
-      bookingId,
-      expert,
-      dateLabel,
-      timeSlot,
-      consultMode,
-      totalPaid: paidAmount,
-      promoCode: record.promoCode
-    });
+      const saved = res.booking;
+      onBookingConfirmed?.(saved);
+      setConfirmedBooking({
+        bookingId: saved.bookingId,
+        expert,
+        dateLabel: activeDate.dateLabel,
+        timeSlot: saved.slotTime,
+        consultMode,
+        totalPaid: saved.finalFeeInr,
+        promoCode: saved.promoCodeApplied ?? undefined
+      });
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Failed to confirm booking.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -162,7 +231,7 @@ export const SlotBookingDrawer: React.FC<SlotBookingDrawerProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900 leading-tight truncate">
-                Book Consultation with {expert.name}
+                {rescheduleBooking ? 'Reschedule' : 'Book Consultation'} with {expert.name}
               </h3>
               <p className="text-[11px] text-slate-500 truncate">{expert.title}</p>
             </div>
@@ -186,7 +255,7 @@ export const SlotBookingDrawer: React.FC<SlotBookingDrawerProps> = ({
                   <CheckCircle2 className="w-6 h-6" />
                 </div>
                 <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 block">
-                  Booking Confirmed
+                  {rescheduleBooking ? 'Booking Rescheduled' : 'Booking Confirmed'}
                 </span>
                 <h4 className="text-lg font-extrabold text-slate-900">
                   Your 1-on-1 Session is Scheduled
@@ -264,11 +333,11 @@ export const SlotBookingDrawer: React.FC<SlotBookingDrawerProps> = ({
                 </label>
 
                 <div className="flex gap-2 overflow-x-auto pb-1">
-                  {expert.dateSlots.map((slotGroup, idx) => {
+                  {upcomingDates.map((slotGroup, idx) => {
                     const active = idx === selectedDateIdx;
                     return (
                       <button
-                        key={slotGroup.dateLabel}
+                        key={slotGroup.isoDate}
                         type="button"
                         onClick={() => {
                           setSelectedDateIdx(idx);
@@ -357,49 +426,52 @@ export const SlotBookingDrawer: React.FC<SlotBookingDrawerProps> = ({
                 </div>
               </div>
 
-              {/* Promo Code */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-extrabold text-slate-900">Promo Code</label>
-                  <span className="text-[10px] text-slate-400 font-medium">
-                    Try FIRST100 or GENIUS20
-                  </span>
-                </div>
-                <form onSubmit={handleApplyPromo} className="flex gap-2">
-                  <div className="relative flex-1">
-                    <Tag className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={promoInput}
-                      onChange={(e) => setPromoInput(e.target.value)}
-                      placeholder="Enter coupon code"
-                      className="w-full rounded-xl border border-slate-200 pl-8 pr-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-600"
-                    />
+              {/* Promo Code (hidden during reschedule) */}
+              {!rescheduleBooking && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-extrabold text-slate-900">Promo Code</label>
+                    <span className="text-[10px] text-slate-400 font-medium">
+                      Try FIRST100 or GENIUS20
+                    </span>
                   </div>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-700 text-xs font-bold cursor-pointer shrink-0"
-                  >
-                    Apply
-                  </button>
-                </form>
-                {promoError && <p className="text-[11px] text-rose-600 font-medium">{promoError}</p>}
-                {appliedPromo?.valid && (
-                  <div className="flex items-center justify-between text-[11px] text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
-                    <span>Applied: {appliedPromo.label}</span>
+                  <form onSubmit={handleApplyPromo} className="flex gap-2">
+                    <div className="relative flex-1">
+                      <Tag className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={promoInput}
+                        onChange={(e) => setPromoInput(e.target.value)}
+                        placeholder="Enter coupon code"
+                        className="w-full rounded-xl border border-slate-200 pl-8 pr-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-600"
+                      />
+                    </div>
                     <button
-                      type="button"
-                      onClick={() => {
-                        setAppliedPromo(null);
-                        setPromoInput('');
-                      }}
-                      className="underline cursor-pointer"
+                      type="submit"
+                      disabled={promoLoading}
+                      className="px-4 py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-700 text-xs font-bold cursor-pointer shrink-0 disabled:opacity-60"
                     >
-                      Remove
+                      {promoLoading ? 'Checking...' : 'Apply'}
                     </button>
-                  </div>
-                )}
-              </div>
+                  </form>
+                  {promoError && <p className="text-[11px] text-rose-600 font-medium">{promoError}</p>}
+                  {appliedPromo && (
+                    <div className="flex items-center justify-between text-[11px] text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                      <span>Applied: {appliedPromo.label}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppliedPromo(null);
+                          setPromoInput('');
+                        }}
+                        className="underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Bill Summary Card */}
               <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-2.5 text-xs">
@@ -453,6 +525,12 @@ export const SlotBookingDrawer: React.FC<SlotBookingDrawerProps> = ({
                   </span>
                 </div>
               </div>
+
+              {submitError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700 font-medium">
+                  {submitError}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -467,9 +545,14 @@ export const SlotBookingDrawer: React.FC<SlotBookingDrawerProps> = ({
             <button
               type="button"
               onClick={handleConfirm}
-              className="w-full py-3 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-sm font-bold shadow-xs cursor-pointer transition-colors"
+              disabled={submitting}
+              className="w-full py-3 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-sm font-bold shadow-xs cursor-pointer transition-colors disabled:opacity-60"
             >
-              Confirm &amp; Book Slot (₹{totalPayable.toLocaleString()})
+              {submitting
+                ? 'Confirming...'
+                : rescheduleBooking
+                  ? 'Confirm Reschedule'
+                  : `Confirm & Book Slot (₹${totalPayable.toLocaleString()})`}
             </button>
           </div>
         )}

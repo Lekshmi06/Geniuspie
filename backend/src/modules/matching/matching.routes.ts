@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import { requireAuth } from '../auth/auth.middleware';
 import {
   matchOpportunitiesHandler,
@@ -9,8 +9,16 @@ import {
   refreshLiveProgramHandler
 } from './matching.controller';
 
+function requireAuthInProduction(req: Request, res: Response, next: NextFunction): void {
+  if (process.env.NODE_ENV === 'production') {
+    requireAuth(req, res, next);
+    return;
+  }
+  next();
+}
+
 export const opportunitiesMatchRouter = Router();
-opportunitiesMatchRouter.get('/match', matchOpportunitiesHandler);
+opportunitiesMatchRouter.get('/match', requireAuthInProduction, matchOpportunitiesHandler);
 opportunitiesMatchRouter.post('/live/refresh', requireAuth, refreshLiveOpportunityHandler);
 opportunitiesMatchRouter.get('/:id', getOpportunityByIdHandler);
 

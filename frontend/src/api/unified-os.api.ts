@@ -111,7 +111,7 @@ export function parseApiEnvelope<T>(
   return payload.data;
 }
 
-async function apiRequest<T>(
+export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
   extraHeaders: Record<string, string> = {}

@@ -1,6 +1,12 @@
 import assert from 'assert';
 import http from 'http';
-import { registerSchema, upsertStudentProfileSchema } from '@geniuspie/shared';
+import {
+  registerSchema,
+  upsertStudentProfileSchema,
+  createApplicationTrackerSchema,
+  scholarshipChatInputSchema,
+  refreshLiveProgramInputSchema
+} from '@geniuspie/shared';
 import { createApp } from '../src/app';
 import { formatZodError } from '../src/modules/questions/response.helper';
 import { refreshLiveProgramHandler } from '../src/modules/matching/matching.controller';
@@ -235,6 +241,40 @@ async function run() {
     assert.strictEqual(malformedBody.success, false);
     assert.strictEqual(malformedBody.error?.code, 'INVALID_JSON');
     console.log('  [PASS] Malformed JSON body returns 400 INVALID_JSON envelope');
+
+    // 12. Strict write schemas reject unexpected keys via formatZodError
+    for (const [label, result] of [
+      [
+        'scholarshipChatInputSchema',
+        scholarshipChatInputSchema.safeParse({ message: 'hi', unexpectedKey: true })
+      ],
+      [
+        'refreshLiveProgramInputSchema',
+        refreshLiveProgramInputSchema.safeParse({
+          universityName: 'MIT',
+          programName: 'CS',
+          country: 'USA',
+          extraField: 123
+        })
+      ],
+      [
+        'createApplicationTrackerSchema',
+        createApplicationTrackerSchema.safeParse({
+          userId: 'u1',
+          opportunityId: 'OPP-1',
+          extraField: 'bad'
+        })
+      ],
+      [
+        'upsertStudentProfileSchema',
+        upsertStudentProfileSchema.safeParse({ userId: 'u1', unknownFlag: true })
+      ]
+    ] as const) {
+      assert.strictEqual(result.success, false, `${label} should reject unknown keys`);
+      const formatted = formatZodError(result.error);
+      assert.ok(formatted.message.length > 0 && formatted.details.length > 0);
+    }
+    console.log('  [PASS] Strict write schemas reject unknown keys with formatZodError details');
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve()))

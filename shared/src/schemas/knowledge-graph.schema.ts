@@ -268,52 +268,54 @@ export const universityProgramDTOSchema = createUniversityProgramSchema.extend({
 export type UniversityProgramDTO = z.infer<typeof universityProgramDTOSchema>;
 
 // StudentProfile
-export const upsertStudentProfileSchema = z.object({
-  userId: z.string().trim().min(1, 'userId is required'),
-  attemptId: z.string().trim().optional(),
-  fullName: z.string().trim().optional(),
-  dateOfBirth: z
-    .string()
-    .trim()
-    .refine((val) => {
-      if (!val) return true;
-      const match = val.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (!match) return false;
-      const y = Number(match[1]);
-      const m = Number(match[2]);
-      const d = Number(match[3]);
-      if (y < 1900 || m < 1 || m > 12 || d < 1 || d > 31) return false;
-      const dt = new Date(Date.UTC(y, m - 1, d));
-      if (
-        dt.getUTCFullYear() !== y ||
-        dt.getUTCMonth() !== m - 1 ||
-        dt.getUTCDate() !== d
-      ) {
-        return false;
-      }
-      const now = new Date();
-      const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-      return dt.getTime() <= todayUtc;
-    }, 'dateOfBirth must be a valid past YYYY-MM-DD calendar date')
-    .optional(),
-  age: z.number().int().min(3).max(100).optional(),
-  educationLevel: opportunityLevelSchema.default('SCHOOL'),
-  stream: z.string().trim().optional(),
-  academicPercentage: z.number().min(0).max(100).optional(),
-  familyIncome: z.number().min(0).optional(),
-  nationality: z.string().trim().default('India'),
-  state: z.string().trim().optional(),
-  targetCountries: z.array(z.string()).default([]),
-  targetLevel: opportunityLevelSchema.optional(),
-  uploadedDocuments: z.array(z.string()).default([]),
-  parentalConsentVerified: z.boolean().default(false),
-  persona: z.string().trim().optional(),
-  institutionName: z.string().trim().optional(),
-  degreeOrFocus: z.string().trim().optional(),
-  expectedYear: z.string().trim().optional(),
-  learningGoals: z.array(z.string()).optional(),
-  preferredLanguage: z.string().trim().optional()
-});
+export const upsertStudentProfileSchema = z
+  .object({
+    userId: z.string().trim().min(1, 'userId is required'),
+    attemptId: z.string().trim().optional(),
+    fullName: z.string().trim().optional(),
+    dateOfBirth: z
+      .string()
+      .trim()
+      .refine((val) => {
+        if (!val) return true;
+        const match = val.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!match) return false;
+        const y = Number(match[1]);
+        const m = Number(match[2]);
+        const d = Number(match[3]);
+        if (y < 1900 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        if (
+          dt.getUTCFullYear() !== y ||
+          dt.getUTCMonth() !== m - 1 ||
+          dt.getUTCDate() !== d
+        ) {
+          return false;
+        }
+        const now = new Date();
+        const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+        return dt.getTime() <= todayUtc;
+      }, 'dateOfBirth must be a valid past YYYY-MM-DD calendar date')
+      .optional(),
+    age: z.number().int().min(3).max(100).optional(),
+    educationLevel: opportunityLevelSchema.default('SCHOOL'),
+    stream: z.string().trim().optional(),
+    academicPercentage: z.number().min(0).max(100).optional(),
+    familyIncome: z.number().min(0).optional(),
+    nationality: z.string().trim().default('India'),
+    state: z.string().trim().optional(),
+    targetCountries: z.array(z.string()).default([]),
+    targetLevel: opportunityLevelSchema.optional(),
+    uploadedDocuments: z.array(z.string()).default([]),
+    parentalConsentVerified: z.boolean().default(false),
+    persona: z.string().trim().optional(),
+    institutionName: z.string().trim().optional(),
+    degreeOrFocus: z.string().trim().optional(),
+    expectedYear: z.string().trim().optional(),
+    learningGoals: z.array(z.string()).optional(),
+    preferredLanguage: z.string().trim().optional()
+  })
+  .strict();
 
 export type UpsertStudentProfileInput = z.infer<typeof upsertStudentProfileSchema>;
 
@@ -393,8 +395,11 @@ export const createApplicationTrackerSchema = z
     status: trackerStatusSchema.default('SAVED'),
     notes: z.string().optional(),
     opportunitySnapshot: z.record(z.string(), z.unknown()).optional(),
-    programSnapshot: z.record(z.string(), z.unknown()).optional()
+    programSnapshot: z.record(z.string(), z.unknown()).optional(),
+    opportunityData: z.record(z.string(), z.unknown()).optional(),
+    programData: z.record(z.string(), z.unknown()).optional()
   })
+  .strict()
   .refine((data) => Boolean(data.opportunityId || data.programId), {
     message: 'Either opportunityId or programId is required'
   });

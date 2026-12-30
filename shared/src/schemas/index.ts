@@ -10,3 +10,5 @@ export * from './lms.schema.js';
 export * from './concierge.schema.js';
 export * from './pretest.schema.js';
 export * from './report.schema.js';
+export * from './counselling.schema.js';
+export * from './post-selection.schema.js';

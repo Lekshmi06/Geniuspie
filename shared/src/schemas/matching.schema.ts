@@ -70,11 +70,36 @@ export const scholarshipChatInputSchema = z
     profileOverrides: upsertStudentProfileSchema.partial().optional(),
     attemptId: z.string().trim().optional()
   })
+  .strict()
   .refine((data) => Boolean(data.message?.trim() || data.audioBase64), {
     message: 'Either message or audioBase64 is required'
   });
 
 export type ScholarshipChatInput = z.infer<typeof scholarshipChatInputSchema>;
+
+export const refreshLiveOpportunityInputSchema = z
+  .object({
+    code: z.string().trim().optional().default(''),
+    title: z.string().trim().optional().default(''),
+    provider: z.string().trim().optional().default(''),
+    officialUrl: z.string().trim().optional().default('')
+  })
+  .strict()
+  .refine((val) => Boolean(val.title || val.code), {
+    message: 'Scholarship code or title is required to refresh details.',
+    path: ['title']
+  });
+
+export const refreshLiveProgramInputSchema = z
+  .object({
+    programCode: z.string().trim().optional(),
+    universityName: z.string().trim().min(1, 'universityName is required'),
+    programName: z.string().trim().min(1, 'programName is required'),
+    country: z.string().trim().min(1, 'country is required'),
+    degreeLevel: z.string().trim().optional(),
+    officialUrl: z.string().trim().optional()
+  })
+  .strict();
 
 export const recommendedFiltersSchema = z.object({
   degree: z.string().optional(),

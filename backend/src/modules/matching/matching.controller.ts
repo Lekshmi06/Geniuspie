@@ -1,7 +1,12 @@
 import { Types } from 'mongoose';
 import { Request, Response } from 'express';
-import { z } from 'zod';
-import type { OpportunityLevel, OpportunityMatchResult, UniversityProgramDTO } from '@geniuspie/shared';
+import {
+  refreshLiveOpportunityInputSchema,
+  refreshLiveProgramInputSchema,
+  type OpportunityLevel,
+  type OpportunityMatchResult,
+  type UniversityProgramDTO
+} from '@geniuspie/shared';
 import { formatZodError, sendApiResponse } from '../questions/response.helper';
 import {
   Opportunity,
@@ -486,18 +491,6 @@ export async function getOpportunityByIdHandler(
   }
 }
 
-const refreshLiveOpportunityInputSchema = z
-  .object({
-    code: z.string().trim().optional().default(''),
-    title: z.string().trim().optional().default(''),
-    provider: z.string().trim().optional().default(''),
-    officialUrl: z.string().trim().optional().default('')
-  })
-  .refine((val) => Boolean(val.title || val.code), {
-    message: 'Scholarship code or title is required to refresh details.',
-    path: ['title']
-  });
-
 export async function refreshLiveOpportunityHandler(
   req: Request,
   res: Response
@@ -669,15 +662,6 @@ export async function getAdmissionProgramByIdHandler(
     sendApiResponse(res, 500, null, { code: 'INTERNAL_ERROR', message: msg });
   }
 }
-
-const refreshLiveProgramInputSchema = z.object({
-  programCode: z.string().trim().optional(),
-  universityName: z.string().trim().min(1, 'universityName is required'),
-  programName: z.string().trim().min(1, 'programName is required'),
-  country: z.string().trim().min(1, 'country is required'),
-  degreeLevel: z.string().trim().optional(),
-  officialUrl: z.string().trim().optional()
-});
 
 function normalizeRefreshDegreeLevel(raw?: string): OpportunityLevel {
   const upper = (raw || 'UG').toUpperCase();

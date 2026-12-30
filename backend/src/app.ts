@@ -16,6 +16,8 @@ import { lmsRouter } from './modules/lms';
 import { conciergeRouter } from './modules/concierge';
 import { pretestRouter } from './modules/pretest';
 import { reportsRouter } from './modules/reports';
+import { counsellingRouter } from './modules/counselling';
+import { postSelectionRouter } from './modules/post-selection';
 import {
   generalApiLimiter,
   aiRateLimiter,
@@ -85,6 +87,8 @@ export const createApp = (): Application => {
   app.use('/api/v1/concierge', conciergeRouter);
   app.use('/api/v1/pretest', pretestRouter);
   app.use('/api/v1/reports', reportsRouter);
+  app.use('/api/v1/counselling', counsellingRouter);
+  app.use('/api/v1/post-selection', postSelectionRouter);
 
   // Fallback 404 handler
   app.use((_req, res) => {
