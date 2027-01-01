@@ -70,6 +70,10 @@ function isProduction(): boolean {
   return process.env.NODE_ENV === 'production';
 }
 
+function shouldExposeDevOtp(): boolean {
+  return !isProduction() || process.env.EXPOSE_DEV_OTP === 'true';
+}
+
 function normalizeMobile(raw: string): string {
   return raw.replace(/[\s\-()]/g, '').trim();
 }
@@ -164,7 +168,7 @@ export async function registerAccount(rawBody: unknown): Promise<AuthSessionPayl
     token,
     user: toAuthUserDTO(account),
     requiresOtpVerification: true,
-    ...(isProduction() ? {} : { devOtpPreview: otp })
+    ...(shouldExposeDevOtp() ? { devOtpPreview: otp } : {})
   };
 }
 
@@ -228,7 +232,7 @@ export async function requestOtp(rawBody: unknown): Promise<{
     sent: true,
     expiresInMinutes: 10,
     channel: parsed.data.channel,
-    ...(isProduction() ? {} : { devOtpPreview: otp })
+    ...(shouldExposeDevOtp() ? { devOtpPreview: otp } : {})
   };
 }
 
