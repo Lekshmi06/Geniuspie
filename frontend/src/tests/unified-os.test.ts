@@ -21,12 +21,13 @@ async function runUnifiedOsTests(): Promise<void> {
 
   console.log('Group 1: Unified Education OS 16-Item Navigation Hierarchy:');
 
-  test('NAVIGATION_ITEMS defines all 16 routes across 6 categories', () => {
-    assert.strictEqual(NAVIGATION_ITEMS.length, 16);
+  test('NAVIGATION_ITEMS defines all 17 routes across 6 categories', () => {
+    assert.strictEqual(NAVIGATION_ITEMS.length, 17);
     const ids = NAVIGATION_ITEMS.map((i) => i.id);
     const expectedIds = [
       'dashboard',
       'genius-test',
+      'my-reports',
       'career-scholarships',
       'tracker',
       'ai-counselor',

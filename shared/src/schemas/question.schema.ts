@@ -331,16 +331,18 @@ export const deterministicDimensionScoreSchema = z.object({
 
 export type DeterministicDimensionScore = z.infer<typeof deterministicDimensionScoreSchema>;
 
-export const testSubmissionInputSchema = z.object({
-  sessionId: z.string().optional(),
-  ageGroup: z.enum(ASSESSMENT_AGE_GROUPS).optional(),
-  answers: z.union([
-    z.array(candidateSubmittedAnswerSchema),
-    z.record(z.string(), z.string().nullable().optional())
-  ]),
-  questionIds: z.array(z.string()).optional(),
-  isQaReviewMode: z.boolean().default(false)
-});
+export const testSubmissionInputSchema = z
+  .object({
+    sessionId: z.string().optional(),
+    ageGroup: z.enum(ASSESSMENT_AGE_GROUPS).optional(),
+    answers: z.union([
+      z.array(candidateSubmittedAnswerSchema),
+      z.record(z.string(), z.string().nullable().optional())
+    ]),
+    questionIds: z.array(z.string()).optional(),
+    isQaReviewMode: z.boolean().default(false)
+  })
+  .strict();
 
 export type TestSubmissionInput = z.infer<typeof testSubmissionInputSchema>;
 

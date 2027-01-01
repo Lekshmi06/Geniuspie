@@ -11,6 +11,7 @@ import { createApp } from '../src/app';
 import { signJwt } from '../src/modules/auth';
 import { PreTestIntake } from '../src/modules/pretest';
 import { StudentProfile } from '../src/modules/knowledge-graph';
+import { TestAttempt } from '../src/modules/results';
 
 async function runPreTestTests(): Promise<void> {
   console.log('--- [GeniusPie Pre-Test Intake Integration Tests] ---\n');
@@ -167,7 +168,26 @@ async function runPreTestTests(): Promise<void> {
       assert.strictEqual(body.data.intake.profile.firstName, 'Sarah');
       assert.strictEqual(body.data.intake.consent.processingConsent, true);
     });
+
+    await test('6. GET /api/v1/questions/candidate-session returns 30 questions for 13-plus and 7-12 with JWT', async () => {
+      const [stdRes, jnrRes] = await Promise.all([
+        fetch(`${baseUrl}/questions/candidate-session?ageGroup=13-plus&limit=30`, {
+          headers: { Authorization: `Bearer ${token}` }
+        }),
+        fetch(`${baseUrl}/questions/candidate-session?ageGroup=7-12&limit=30`, {
+          headers: { Authorization: `Bearer ${token}` }
+        })
+      ]);
+      assert.strictEqual(stdRes.status, 200);
+      assert.strictEqual(jnrRes.status, 200);
+
+      const stdBody = (await stdRes.json()) as { data: { questions: unknown[] } };
+      const jnrBody = (await jnrRes.json()) as { data: { questions: unknown[] } };
+      assert.strictEqual(stdBody.data.questions.length, 30);
+      assert.strictEqual(jnrBody.data.questions.length, 30);
+    });
   } finally {
+    await TestAttempt.deleteMany({ candidateId: testUserId }).catch(() => {});
     await PreTestIntake.deleteMany({ userId: testUserId }).catch(() => {});
     await StudentProfile.deleteMany({ userId: testUserId }).catch(() => {});
     server.close();

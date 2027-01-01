@@ -6,11 +6,13 @@ import type {
   DiagnosticReportDTO,
   PreTestIntakeDTO,
   ReportCareerPathway,
+  ReportItemReviewDTO,
   ReportQuestionTypeStat,
   ReportSectionDTO,
   ReportWeeklyHabit
 } from '@geniuspie/shared';
 import { AuthAccount } from '../auth/auth-account.model';
+import { getLatestCareerQuizForUser } from '../counselling/career-quiz.service';
 import { StudentProfile } from '../knowledge-graph/student-profile.model';
 import { PreTestIntake } from '../pretest/pretest-intake.model';
 import { Question } from '../questions/question.model';
@@ -48,20 +50,21 @@ const QUESTION_TYPE_LABELS: Record<string, string> = {
   audio_listening: 'Auditory Comprehension'
 };
 
-async function computeQuestionTypeBreakdown(
-  attemptId: string
-): Promise<ReportQuestionTypeStat[]> {
+async function computeQuestionTypeAndItemReviews(attemptId: string): Promise<{
+  questionTypeBreakdown: ReportQuestionTypeStat[];
+  itemReviews: ReportItemReviewDTO[];
+}> {
   const attempt = await TestAttempt.findOne({ attemptId }).lean().catch(() => null);
   if (!attempt || !Array.isArray(attempt.questionIds) || attempt.questionIds.length === 0) {
-    return [];
+    return { questionTypeBreakdown: [], itemReviews: [] };
   }
 
   const validIds = attempt.questionIds.filter((id) => Types.ObjectId.isValid(id));
-  if (validIds.length === 0) return [];
+  if (validIds.length === 0) return { questionTypeBreakdown: [], itemReviews: [] };
 
   const questions = await Question.find(
     { _id: { $in: validIds } },
-    'questionType interactionType expectedResponse'
+    'title dimension questionType interactionType questionContent expectedResponse'
   )
     .lean()
     .catch(() => []);
@@ -77,6 +80,8 @@ async function computeQuestionTypeBreakdown(
     string,
     { questionType: string; total: number; attempted: number; correct: number }
   >();
+  const missedReviews: ReportItemReviewDTO[] = [];
+  const correctReviews: ReportItemReviewDTO[] = [];
 
   for (const q of questions) {
     const qId = q._id.toString();
@@ -88,20 +93,54 @@ async function computeQuestionTypeBreakdown(
     }
     entry.total += 1;
 
+    const expected = (q.expectedResponse || {}) as Record<string, unknown>;
+    const correctOptId = String(
+      expected.correctOptionId || expected.optionId || expected.correctOption || ''
+    ).trim();
+    const explanation = String(
+      expected.explanation || 'Review the underlying rule and verify each constraint step by step.'
+    ).trim();
+
+    const content = (q.questionContent || {}) as {
+      options?: Array<{ id?: string; text?: string }>;
+    };
+    const options = Array.isArray(content.options) ? content.options : [];
+    const resolveOptLabel = (id: string | undefined): string => {
+      if (!id) return 'Unanswered';
+      const found = options.find((o) => String(o.id || '').toLowerCase() === id.toLowerCase());
+      return found?.text ? String(found.text) : id;
+    };
+
     const selected = answerMap.get(qId);
+    const isCorrect =
+      Boolean(selected) &&
+      Boolean(correctOptId) &&
+      selected!.toLowerCase() === correctOptId.toLowerCase();
+
     if (selected) {
       entry.attempted += 1;
-      const expected = (q.expectedResponse || {}) as Record<string, unknown>;
-      const correctOpt = String(
-        expected.correctOptionId || expected.optionId || expected.correctOption || ''
-      ).trim();
-      if (correctOpt && selected.toLowerCase() === correctOpt.toLowerCase()) {
-        entry.correct += 1;
-      }
+      if (isCorrect) entry.correct += 1;
+    }
+
+    const reviewItem: ReportItemReviewDTO = {
+      questionId: qId,
+      title: String(q.title || 'Assessment Item'),
+      dimension: String(q.dimension || 'general'),
+      questionType: QUESTION_TYPE_LABELS[rawType] || rawType.replace(/_/g, ' '),
+      yourAnswer: resolveOptLabel(selected),
+      correctAnswer: resolveOptLabel(correctOptId || undefined),
+      isCorrect,
+      explanation
+    };
+
+    if (!isCorrect) {
+      missedReviews.push(reviewItem);
+    } else {
+      correctReviews.push(reviewItem);
     }
   }
 
-  return Array.from(statsMap.values()).map((s) => ({
+  const questionTypeBreakdown = Array.from(statsMap.values()).map((s) => ({
     questionType: s.questionType,
     label: QUESTION_TYPE_LABELS[s.questionType] || s.questionType.replace(/_/g, ' '),
     total: s.total,
@@ -109,6 +148,9 @@ async function computeQuestionTypeBreakdown(
     correct: s.correct,
     percentage: s.total > 0 ? Math.round((s.correct / s.total) * 100) : 0
   }));
+
+  const itemReviews = [...missedReviews, ...correctReviews].slice(0, 10);
+  return { questionTypeBreakdown, itemReviews };
 }
 
 function buildCareerPathways(assessment: AssessmentResultDTO): ReportCareerPathway[] {
@@ -202,71 +244,28 @@ function buildWeeklyHabits(assessment: AssessmentResultDTO): ReportWeeklyHabit[]
 
 function buildTableOfContents(): ReportSectionDTO[] {
   return [
-    {
-      sectionNumber: 1,
-      title: 'Cover, Orientation & Interactive Index',
-      chapter: 'Part I',
-      startPage: 1,
-      endPage: 3,
-      summary: 'Branded cover, non-clinical score interpretation guide, and clickable Master Index.'
-    },
-    {
-      sectionNumber: 2,
-      title: 'Executive Diagnostic Dashboard',
-      chapter: 'Part II',
-      startPage: 4,
-      endPage: 10,
-      summary: 'Accuracy gauge, Dimension Matrix, Cognitive Radar Chart, Response Donut & Pacing.'
-    },
-    {
-      sectionNumber: 3,
-      title: 'Cognitive Dimension Deep-Dives (7 Pages × 4 Domains)',
-      chapter: 'Part III',
-      startPage: 11,
-      endPage: 38,
-      summary: 'Logical Deduction, Visual & Spatial, Quantitative & Number Logic, Working Memory & Verbal.'
-    },
-    {
-      sectionNumber: 4,
-      title: 'Cross-Dimension Synergy & Learning Style',
-      chapter: 'Part IV',
-      startPage: 39,
-      endPage: 46,
-      summary: 'Cognitive synergy map, study/problem-solving playbooks, and communication style.'
-    },
-    {
-      sectionNumber: 5,
-      title: 'Goal-Aligned Exploration Roadmap',
-      chapter: 'Part V',
-      startPage: 47,
-      endPage: 54,
-      summary: 'Exploratory domains, skill clusters, and role archetypes tailored to your goals & situation.'
-    },
-    {
-      sectionNumber: 6,
-      title: 'Interactive 90-Day Action Workbook',
-      chapter: 'Part VI',
-      startPage: 55,
-      endPage: 62,
-      summary: '12-week skill-building checklists, habit trackers, milestone sign-offs & coaching guide.'
-    },
-    {
-      sectionNumber: 7,
-      title: 'Methodology, Question-Type Log & Disclaimers',
-      chapter: 'Part VII',
-      startPage: 63,
-      endPage: 65,
-      summary: 'Question-type breakdown chart, assessment scope, and ethical governance disclaimers.'
-    }
+    { sectionNumber: 1, title: 'Cover & Metadata', chapter: 'Page 1', startPage: 1, endPage: 1, summary: 'Candidate details, blueprint, completion date & contents.' },
+    { sectionNumber: 2, title: 'Executive Summary & Headline Score', chapter: 'Page 2', startPage: 2, endPage: 2, summary: 'Radial accuracy gauge, tier badge, strengths & growth areas.' },
+    { sectionNumber: 3, title: 'How to Read This Report (Methodology & Scope)', chapter: 'Page 3', startPage: 3, endPage: 3, summary: 'Tier band legend, blueprint breakdown & non-clinical scope.' },
+    { sectionNumber: 4, title: 'Cognitive Domain Overview (Radar & Bar Profile)', chapter: 'Page 4', startPage: 4, endPage: 4, summary: 'Multi-axis radar chart, dimension bars & profile balance.' },
+    { sectionNumber: 5, title: 'Deep Dive: Logical Deduction & Visual-Spatial Reasoning', chapter: 'Page 5', startPage: 5, endPage: 5, summary: 'Tier interpretation, academic relevance & 3 practice strategies.' },
+    { sectionNumber: 6, title: 'Deep Dive: Quantitative & Numerical Logic', chapter: 'Page 6', startPage: 6, endPage: 6, summary: 'Item-type accuracy, error patterns & skill-building drills.' },
+    { sectionNumber: 7, title: 'Deep Dive: Working Memory & Verbal Processing', chapter: 'Page 7', startPage: 7, endPage: 7, summary: 'Memory & auditory/verbal performance plus retention exercises.' },
+    { sectionNumber: 8, title: 'Speed, Accuracy & Pacing Analytics', chapter: 'Page 8', startPage: 8, endPage: 8, summary: 'Response distribution donut, question-type accuracy & pacing.' },
+    { sectionNumber: 9, title: 'Problem-Solving & Learning Style', chapter: 'Page 9', startPage: 9, endPage: 9, summary: 'Learning profile, study methods, exam tactics & note formats.' },
+    { sectionNumber: 10, title: 'Academic & Career Alignment', chapter: 'Page 10', startPage: 10, endPage: 10, summary: 'Domain pathways & Career Quiz cross-reference (when taken).' },
+    { sectionNumber: 11, title: 'Actionable 12-Week Development Plan', chapter: 'Page 11', startPage: 11, endPage: 11, summary: 'Weeks 1–12 milestones & blueprint-specific weekly cadence.' },
+    { sectionNumber: 12, title: 'Selected Item Review & Appendix', chapter: 'Page 12', startPage: 12, endPage: 12, summary: 'Missed & notable items review table plus glossary.' }
   ];
 }
 
 export async function buildDiagnosticReport(userId: string): Promise<DiagnosticReportDTO> {
-  const [assessment, account, profile, intakeDoc] = await Promise.all([
+  const [assessment, account, profile, intakeDoc, careerQuiz] = await Promise.all([
     getLatestAssessmentResultForUser(userId),
     AuthAccount.findById(userId).catch(() => null),
     StudentProfile.findOne({ userId }).lean().catch(() => null),
-    PreTestIntake.findOne({ userId }).sort({ updatedAt: -1 }).lean().catch(() => null)
+    PreTestIntake.findOne({ userId }).sort({ updatedAt: -1 }).lean().catch(() => null),
+    getLatestCareerQuizForUser(userId).catch(() => null)
   ]);
 
   if (!assessment) {
@@ -277,7 +276,9 @@ export async function buildDiagnosticReport(userId: string): Promise<DiagnosticR
     );
   }
 
-  const questionTypeBreakdown = await computeQuestionTypeBreakdown(assessment.attemptId);
+  const { questionTypeBreakdown, itemReviews } = await computeQuestionTypeAndItemReviews(
+    assessment.attemptId
+  );
 
   const preTestIntake: PreTestIntakeDTO | undefined = intakeDoc
     ? {
@@ -310,7 +311,7 @@ export async function buildDiagnosticReport(userId: string): Promise<DiagnosticR
   return {
     reportId: `GPR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
     generatedAt: new Date().toISOString(),
-    pageCount: 65,
+    pageCount: 12,
     user: {
       userId,
       fullName,
@@ -330,7 +331,9 @@ export async function buildDiagnosticReport(userId: string): Promise<DiagnosticR
     },
     preTestIntake,
     assessment,
+    careerQuiz,
     questionTypeBreakdown,
+    itemReviews,
     careerPathways: buildCareerPathways(assessment),
     weeklyHabits: buildWeeklyHabits(assessment),
     tableOfContents: buildTableOfContents()

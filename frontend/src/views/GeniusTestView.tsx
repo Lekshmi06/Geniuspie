@@ -73,7 +73,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   // QA Review Mode & Results
-  const [isQaReviewMode, setIsQaReviewMode] = useState<boolean>(import.meta.env.DEV);
+  const [isQaReviewMode, setIsQaReviewMode] = useState<boolean>(false);
   const [reviewSummary, setReviewSummary] = useState<TestReviewSummary | null>(null);
 
   // Fetch latest persisted result if returning to completed view
@@ -94,19 +94,18 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
       try {
         const data = await startCandidateSession({
           ageGroup: targetGroup,
-          previewDrafts: import.meta.env.DEV ? true : undefined,
-          limit: targetGroup === '7-12' ? 40 : 100
+          limit: 30
         });
         if (!Array.isArray(data.questions) || data.questions.length === 0) {
-          throw new Error('No eligible questions found in MongoDB for this assessment.');
+          throw new Error('No eligible approved questions found for this assessment.');
         }
         setAttemptId(data.attemptId);
         setQuestions(data.questions);
         return data.questions;
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : 'Failed to connect to question bank API';
+        const message = err instanceof Error ? err.message : 'Failed to load assessment questions.';
         setLoadError(message);
-        return null;
+        throw new Error(message);
       } finally {
         setLoadingQuestions(false);
       }
@@ -117,7 +116,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   // Pre-load questions when component mounts or user enters intro
   useEffect(() => {
     if (questions.length === 0 && !loadingQuestions && !loadError) {
-      loadDraftQuestions();
+      loadDraftQuestions().catch(() => {});
     }
   }, [questions.length, loadingQuestions, loadError, loadDraftQuestions]);
 
@@ -156,9 +155,18 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
       setCurrentQuestionIndex(0);
       setTestStage('assessment');
     } else {
-      setTestStage('intro');
+      throw new Error('No eligible approved questions found for this assessment.');
     }
   };
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    const mainEl = document.querySelector('main');
+    if (mainEl) {
+      mainEl.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      mainEl.scrollTop = 0;
+    }
+  }, [testStage]);
 
   // Navigation handlers
   const handleNext = () => {
@@ -191,7 +199,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
       if (!activeAttemptId) {
         const session = await startCandidateSession({
           ageGroup: selectedAgeGroup,
-          previewDrafts: import.meta.env.DEV ? true : undefined
+          limit: 30
         });
         activeAttemptId = session.attemptId;
         setAttemptId(activeAttemptId);
@@ -199,9 +207,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
 
       const result = await submitAttemptApi(activeAttemptId, {
         answers,
-        questionIds: questions.map((q) => q.id),
-        ageGroup: selectedAgeGroup,
-        isQaReviewMode
+        questionIds: questions.map((q) => q.id)
       });
 
       setPersistedResult(result);
@@ -268,10 +274,10 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
                   Assessment Center
                 </span>
                 <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
-                  Live MongoDB Question Bank
+                  Verified Assessment
                 </span>
                 <span className="text-xs text-violet-700 font-mono font-semibold">
-                  [{questions.length || 30} Blueprint Items]
+                  [{questions.length || 30} Assessment Items]
                 </span>
               </div>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-indigo-950 tracking-tight">
@@ -279,10 +285,10 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                 Welcome, <span className="text-violet-700 font-bold">{userProfile?.fullName || 'Candidate'}</span>.
-                Begin your 5-step assessment registration and complete your cognitive evaluation powered by deterministic server-side scoring.
+                Begin your 5-step assessment registration and complete your cognitive evaluation to receive your personalized cognitive profile and report.
               </p>
             </div>
-            <div className="shrink-0 flex flex-col gap-3">
+            <div className="shrink-0 flex flex-col gap-2.5">
               <Button
                 variant="primary"
                 size="lg"
@@ -292,9 +298,19 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
                 className="!bg-violet-700 hover:!bg-violet-800 !text-white shadow-md shadow-violet-200"
               >
                 {loadingQuestions
-                  ? 'Connecting Bank...'
+                  ? 'Loading Assessment...'
                   : `Start Assessment (${questions.length || 30} Items)`}
               </Button>
+              {onNavigateView && (
+                <Button
+                  variant="outline"
+                  size="md"
+                  onClick={() => onNavigateView('my-reports')}
+                  className="!border-violet-200 !text-violet-800 hover:!bg-violet-50"
+                >
+                  View Past Results
+                </Button>
+              )}
             </div>
           </div>
         </div>
@@ -311,7 +327,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               </h3>
             </div>
             <span className="text-xs text-slate-500">
-              Only fully verified blueprints are active for live scoring.
+              Select an available assessment below to get started.
             </span>
           </div>
 
@@ -321,7 +337,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               type="button"
               onClick={() => {
                 setSelectedAgeGroup('13-plus');
-                loadDraftQuestions('13-plus');
+                loadDraftQuestions('13-plus').catch(() => {});
               }}
               className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
                 selectedAgeGroup === '13-plus'
@@ -346,7 +362,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               type="button"
               onClick={() => {
                 setSelectedAgeGroup('7-12');
-                loadDraftQuestions('7-12');
+                loadDraftQuestions('7-12').catch(() => {});
               }}
               className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
                 selectedAgeGroup === '7-12'
@@ -443,7 +459,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => loadDraftQuestions()}
+                onClick={() => { loadDraftQuestions().catch(() => {}); }}
                 leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
               >
                 Retry Fetching Questions
@@ -460,7 +476,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               Assessment Integrity &amp; Non-Clinical Evaluation Notice
             </span>
             <p className="text-slate-600 leading-relaxed">
-              Questions are delivered directly from MongoDB with answer keys and scoring rubrics stripped from candidate responses. Scores reflect deterministic raw and percentage accuracy across cognitive domains rather than clinical psychometric diagnoses.
+              Answer keys are securely protected during your session. Your scores reflect objective accuracy across cognitive domains to support personalized educational guidance.
             </p>
           </div>
         </div>
@@ -479,7 +495,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
             <div>
               <span className="text-[10px] uppercase text-slate-400 font-semibold block">Total Items</span>
               <span className="text-xs sm:text-sm font-bold text-indigo-950">
-                {loadingQuestions ? 'Loading...' : `${questions.length || 30} Live Questions`}
+                {loadingQuestions ? 'Loading...' : `${questions.length || 30} Questions`}
               </span>
             </div>
           </div>
@@ -495,8 +511,8 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
           <div className="p-4 rounded-2xl bg-white border border-slate-200 flex items-center space-x-3 shadow-xs">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             <div>
-              <span className="text-[10px] uppercase text-slate-400 font-semibold block">Source</span>
-              <span className="text-xs sm:text-sm font-bold text-indigo-950">MongoDB Live Bank</span>
+              <span className="text-[10px] uppercase text-slate-400 font-semibold block">Format</span>
+              <span className="text-xs sm:text-sm font-bold text-indigo-950">Multiple Choice</span>
             </div>
           </div>
         </div>
@@ -579,7 +595,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               <div className="flex items-start space-x-2">
                 <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <span>
-                  <strong className="text-indigo-950">65-Page Diagnostic Report:</strong> After submitting, view your scores and download your full 65-page PDF diagnostic dossier.
+                  <strong className="text-indigo-950">12-Page Diagnostic Report:</strong> After submitting, view your scores and download your full 12-page PDF diagnostic dossier.
                 </span>
               </div>
 
@@ -729,11 +745,13 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center space-x-2">
                 <Badge variant="outline" size="sm" className="capitalize">
-                  {currentQuestion.dimension.replace('_', ' ')}
+                  {currentQuestion.dimension.replace(/_/g, ' ')}
                 </Badge>
-                <Badge variant="default" size="sm" className="capitalize">
-                  {currentQuestion.category.replace('_', ' ')}
-                </Badge>
+                {currentQuestion.category.toLowerCase() !== currentQuestion.dimension.toLowerCase() && (
+                  <Badge variant="default" size="sm" className="capitalize">
+                    {currentQuestion.category.replace(/_/g, ' ')}
+                  </Badge>
+                )}
               </div>
               <Badge
                 variant={
@@ -771,16 +789,24 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               <span className="text-[11px] uppercase font-semibold text-slate-400 tracking-wider">
                 Select one option (you can change your answer at any time):
               </span>
-              {selectedOptionId && (
-                <span className="text-xs text-indigo-600 font-mono font-semibold">
-                  Selected: Option {selectedOptionId}
-                </span>
-              )}
+              {selectedOptionId && (() => {
+                const selectedIdx = currentQuestion.questionContent.options.findIndex(
+                  (o) => o.id === selectedOptionId
+                );
+                const selectedLabel =
+                  selectedIdx >= 0 ? String.fromCharCode(65 + selectedIdx) : selectedOptionId;
+                return (
+                  <span className="text-xs text-indigo-600 font-mono font-semibold">
+                    Selected: Option {selectedLabel}
+                  </span>
+                );
+              })()}
             </div>
 
             <div className="space-y-2.5">
-              {currentQuestion.questionContent.options.map((opt) => {
+              {currentQuestion.questionContent.options.map((opt, optIdx) => {
                 const isSelected = selectedOptionId === opt.id;
+                const optionLetter = String.fromCharCode(65 + optIdx);
                 return (
                   <button
                     key={opt.id}
@@ -799,7 +825,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
                           : 'bg-slate-100 text-slate-600 border border-slate-300'
                       }`}
                     >
-                      {isSelected ? <Check className="w-3.5 h-3.5" /> : opt.id}
+                      {isSelected ? <Check className="w-3.5 h-3.5" /> : optionLetter}
                     </div>
 
                     <div className="flex-1">
@@ -816,7 +842,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start space-x-2 text-[11px] text-slate-500 mt-4">
               <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0 mt-0.5" />
               <span>
-                Assessment Delivery Security: Correct answers and scoring rubrics are protected server-side and are not transmitted in candidate session queries.
+                Assessment Integrity: Responses are securely recorded and scored automatically upon submission.
               </span>
             </div>
           </CardContent>
@@ -919,7 +945,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
                       All {totalQuestions} questions have been answered!
                     </span>
                     <p className="text-emerald-800 mt-0.5">
-                      Ready for server-side evaluation and your 65-page diagnostic report.
+                      Ready to generate your personalized 12-page diagnostic report.
                     </p>
                   </div>
                 </div>

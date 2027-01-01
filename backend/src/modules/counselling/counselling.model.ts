@@ -3,6 +3,9 @@ import {
   AI_COUNSELLING_FOCUS_AREAS,
   AiCounsellingFocusArea,
   BOOKING_STATUSES,
+  CAREER_QUIZ_TRAITS,
+  CareerQuizPathDTO,
+  CareerQuizTrait,
   COUNSELLING_MODES,
   CounsellingBookingStatus,
   CounsellingConsultMode,
@@ -261,3 +264,50 @@ export const AiCounsellingSessionModel: Model<IAiCounsellingSessionDocument> =
     'AiCounsellingSession',
     aiCounsellingSessionSchema
   );
+
+export interface ICareerQuizResultDocument extends Document {
+  _id: Types.ObjectId;
+  userId: string;
+  traits: Array<{ trait: CareerQuizTrait; score: number }>;
+  topPaths: CareerQuizPathDTO[];
+  uniformProfileNote?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const careerQuizResultSchema = new Schema<ICareerQuizResultDocument>(
+  {
+    userId: { type: String, required: true, trim: true, index: true },
+    traits: {
+      type: [
+        new Schema(
+          {
+            trait: { type: String, enum: CAREER_QUIZ_TRAITS, required: true },
+            score: { type: Number, required: true, min: 1, max: 100 }
+          },
+          { _id: false }
+        )
+      ],
+      default: []
+    },
+    topPaths: { type: Schema.Types.Mixed, default: [] },
+    uniformProfileNote: { type: String, default: null }
+  },
+  {
+    timestamps: true,
+    toJSON: {
+      transform: (_doc, ret: Record<string, unknown>) => {
+        ret['id'] = ret['_id']?.toString();
+        delete ret['_id'];
+        delete ret['__v'];
+        return ret;
+      }
+    }
+  }
+);
+
+careerQuizResultSchema.index({ userId: 1, createdAt: -1 });
+
+export const CareerQuizResultModel: Model<ICareerQuizResultDocument> =
+  mongoose.models.CareerQuizResult ||
+  mongoose.model<ICareerQuizResultDocument>('CareerQuizResult', careerQuizResultSchema);

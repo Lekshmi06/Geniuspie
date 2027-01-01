@@ -205,3 +205,62 @@ export interface AiCounsellingResponseDTO {
   suggestedExperts: ExpertCounselorDTO[];
   summaryForBooking?: string;
 }
+
+export const CAREER_QUIZ_TRAITS = [
+  'Analytical',
+  'Creative',
+  'Technical',
+  'Business',
+  'Healthcare',
+  'Social'
+] as const;
+export type CareerQuizTrait = (typeof CAREER_QUIZ_TRAITS)[number];
+export const careerQuizTraitSchema = z.enum(CAREER_QUIZ_TRAITS);
+
+export const careerQuizAnswerItemSchema = z
+  .object({
+    questionId: z.string().trim().min(1, 'questionId is required'),
+    value: z.number().min(1, 'value must be >= 1').max(100, 'value must be <= 100')
+  })
+  .strict();
+
+export const submitCareerQuizSchema = z
+  .object({
+    answers: z.union([
+      z.array(careerQuizAnswerItemSchema).min(1, 'At least one answer is required'),
+      z.record(
+        z.string(),
+        z.number().min(1, 'value must be >= 1').max(100, 'value must be <= 100')
+      )
+    ])
+  })
+  .strict();
+
+export type SubmitCareerQuizInput = z.infer<typeof submitCareerQuizSchema>;
+
+export interface CareerQuizQuestionDTO {
+  id: string;
+  trait: CareerQuizTrait;
+  prompt: string;
+  options: Array<{ label: string; score: number }>;
+}
+
+export interface CareerQuizPathDTO {
+  title: string;
+  fitScore: number;
+  skillGapScore: number;
+  salaryDomestic: string;
+  salaryAbroad: string;
+  degreePathway: string;
+  admissionsQuery: string;
+  summary: string;
+}
+
+export interface CareerQuizReportDTO {
+  id: string;
+  userId: string;
+  traits: Array<{ trait: CareerQuizTrait; score: number }>;
+  topPaths: CareerQuizPathDTO[];
+  uniformProfileNote?: string | null;
+  createdAt: string;
+}

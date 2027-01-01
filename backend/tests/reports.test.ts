@@ -14,7 +14,7 @@ import { AssessmentResult, TestAttempt } from '../src/modules/results';
 import { StudentProfile } from '../src/modules/knowledge-graph';
 
 async function runReportsTests(): Promise<void> {
-  console.log('--- [GeniusPie 65-Page Diagnostic Report Integration Tests] ---\n');
+  console.log('--- [GeniusPie 12-Page Diagnostic Report Integration Tests] ---\n');
   let passedCount = 0;
   let failedCount = 0;
 
@@ -157,22 +157,22 @@ async function runReportsTests(): Promise<void> {
       assert.strictEqual(res.status, 401);
     });
 
-    await test('3. GET /api/v1/reports/diagnostic returns universal 65-page DiagnosticReportDTO', async () => {
+    await test('3. GET /api/v1/reports/diagnostic returns universal 12-page DiagnosticReportDTO', async () => {
       const res = await fetch(`${baseUrl}/reports/diagnostic`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       assert.strictEqual(res.status, 200);
       const body = await res.json();
       assert.strictEqual(body.success, true);
-      assert.strictEqual(body.data.pageCount, 65);
+      assert.strictEqual(body.data.pageCount, 12);
       assert.strictEqual(body.data.user.fullName, 'Meera Nair');
       assert.strictEqual(body.data.assessment.overallPercentage, 78);
       assert.ok(body.data.careerPathways.length >= 3);
       assert.ok(body.data.weeklyHabits.length >= 3);
-      assert.strictEqual(body.data.tableOfContents.length, 7);
+      assert.strictEqual(body.data.tableOfContents.length, 12);
     });
 
-    await test('4. GET /api/v1/reports/diagnostic/download renders 65 interactive .report-page HTML sections with SVG charts', async () => {
+    await test('4. GET /api/v1/reports/diagnostic/download renders 12 A4 .report-page HTML sections with SVG charts', async () => {
       const res = await fetch(`${baseUrl}/reports/diagnostic/download?preview=true`, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -180,11 +180,11 @@ async function runReportsTests(): Promise<void> {
       assert.ok(res.headers.get('content-type')?.includes('text/html'));
       const html = await res.text();
       const pageMatches = html.match(/class="report-page"/g) || [];
-      assert.strictEqual(pageMatches.length, 65, `Expected 65 report pages, got ${pageMatches.length}`);
-      assert.ok(html.includes('id="page-1"') && html.includes('id="page-65"'), 'Pages 1..65 IDs must exist');
-      assert.ok(html.includes('href="#page-3"'), 'Master TOC anchor link must exist');
-      assert.ok(html.includes('href="#page-4"'), 'Dashboard anchor link must exist');
-      assert.ok(html.includes('href="#page-55"'), '90-Day Plan anchor link must exist');
+      assert.strictEqual(pageMatches.length, 12, `Expected 12 report pages, got ${pageMatches.length}`);
+      assert.ok(html.includes('id="page-1"') && html.includes('id="page-12"'), 'Pages 1..12 IDs must exist');
+      assert.ok(html.includes('href="#page-1"'), 'Contents anchor link must exist');
+      assert.ok(html.includes('href="#page-4"'), 'Domain Profile anchor link must exist');
+      assert.ok(html.includes('href="#page-11"'), '12-Week Plan anchor link must exist');
       assert.ok(html.includes('Cognitive Profile Radar Chart'), 'Radar SVG chart must be rendered');
       assert.ok(html.includes('Response Distribution Donut'), 'Donut SVG chart must be rendered');
       assert.ok(html.includes('Dimension Comparison Bar Chart'), 'Bar SVG chart must be rendered');

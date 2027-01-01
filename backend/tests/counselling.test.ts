@@ -10,9 +10,11 @@ import { createApp } from '../src/app';
 import { AuthAccount } from '../src/modules/auth';
 import {
   AiCounsellingSessionModel,
+  CareerQuizResultModel,
   CounsellingBookingModel,
   SavedExpertModel
 } from '../src/modules/counselling';
+import { AssessmentResult, TestAttempt } from '../src/modules/results';
 
 async function runCounsellingTests(): Promise<void> {
   console.log('--- [GeniusPie Counselling API Integration Tests] ---\n');
@@ -390,7 +392,315 @@ async function runCounsellingTests(): Promise<void> {
       });
       assert.strictEqual(idorPost.status, 404);
     });
+
+    await test('10. Career Quiz enforces auth, .strict() validation, dynamic scoring (all-25, all-95, mixed), and user isolation', async () => {
+      // Public questions endpoint
+      const qRes = await fetch(`${baseUrl}/counselling/career-quiz/questions`);
+      assert.strictEqual(qRes.status, 200);
+      const qBody = (await qRes.json()) as {
+        data: {
+          count: number;
+          questions: Array<{ id: string; trait: string }>;
+        };
+      };
+      assert.strictEqual(qBody.data.count, 6);
+
+      // 401 without auth
+      const unauthSubmit = await fetch(`${baseUrl}/counselling/career-quiz/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answers: [] })
+      });
+      assert.strictEqual(unauthSubmit.status, 401);
+
+      // .strict() rejects extra field with details
+      const strictRes = await fetch(`${baseUrl}/counselling/career-quiz/submit`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokenA}`
+        },
+        body: JSON.stringify({
+          answers: qBody.data.questions.map((q) => ({
+            questionId: q.id,
+            value: 75
+          })),
+          hackedField: true
+        })
+      });
+      assert.strictEqual(strictRes.status, 400);
+      const strictBody = (await strictRes.json()) as {
+        error: { code: string; details?: Array<{ field: string }> };
+      };
+      assert.strictEqual(strictBody.error.code, 'VALIDATION_ERROR');
+      assert.ok(Array.isArray(strictBody.error.details) && strictBody.error.details.length > 0);
+
+      // Profile 1: all 25
+      const all25Res = await fetch(`${baseUrl}/counselling/career-quiz/submit`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokenA}`
+        },
+        body: JSON.stringify({
+          answers: qBody.data.questions.map((q) => ({
+            questionId: q.id,
+            value: 25
+          }))
+        })
+      });
+      assert.strictEqual(all25Res.status, 201);
+      const all25Body = (await all25Res.json()) as {
+        data: {
+          report: {
+            topPaths: Array<{ fitScore: number; skillGapScore: number }>;
+            uniformProfileNote?: string;
+          };
+        };
+      };
+      assert.strictEqual(all25Body.data.report.topPaths[0]?.fitScore, 25);
+      assert.strictEqual(all25Body.data.report.topPaths[0]?.skillGapScore, 75);
+      assert.ok(all25Body.data.report.uniformProfileNote);
+
+      // Profile 2: all 95
+      const all95Res = await fetch(`${baseUrl}/counselling/career-quiz/submit`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokenA}`
+        },
+        body: JSON.stringify({
+          answers: qBody.data.questions.map((q) => ({
+            questionId: q.id,
+            value: 95
+          }))
+        })
+      });
+      assert.strictEqual(all95Res.status, 201);
+      const all95Body = (await all95Res.json()) as {
+        data: {
+          report: {
+            topPaths: Array<{ fitScore: number; skillGapScore: number }>;
+            uniformProfileNote?: string;
+          };
+        };
+      };
+      assert.strictEqual(all95Body.data.report.topPaths[0]?.fitScore, 95);
+      assert.strictEqual(all95Body.data.report.topPaths[0]?.skillGapScore, 5);
+      assert.ok(all95Body.data.report.uniformProfileNote);
+
+      // Profile 3: mixed (Analytical 95, Leadership 85, others 35)
+      const mixedRes = await fetch(`${baseUrl}/counselling/career-quiz/submit`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokenA}`
+        },
+        body: JSON.stringify({
+          answers: qBody.data.questions.map((q) => ({
+            questionId: q.id,
+            value: q.trait === 'Analytical' ? 95 : q.trait === 'Technical' ? 85 : 35
+          }))
+        })
+      });
+      assert.strictEqual(mixedRes.status, 201);
+      const mixedBody = (await mixedRes.json()) as {
+        data: {
+          report: {
+            topPaths: Array<{ title: string; fitScore: number; skillGapScore: number }>;
+            uniformProfileNote?: string;
+          };
+        };
+      };
+      assert.strictEqual(
+        mixedBody.data.report.topPaths[0]?.title,
+        'AI & Data Science Engineer'
+      );
+      assert.strictEqual(mixedBody.data.report.topPaths[0]?.fitScore, 92);
+      assert.strictEqual(mixedBody.data.report.uniformProfileNote, null);
+
+      // Latest persisted check + user isolation
+      const latestA = await fetch(`${baseUrl}/counselling/career-quiz/latest`, {
+        headers: { Authorization: `Bearer ${tokenA}` }
+      });
+      assert.strictEqual(latestA.status, 200);
+      const latestABody = (await latestA.json()) as { data: { report: { topPaths: unknown[] } | null } };
+      assert.ok(latestABody.data.report);
+
+      const latestB = await fetch(`${baseUrl}/counselling/career-quiz/latest`, {
+        headers: { Authorization: `Bearer ${tokenB}` }
+      });
+      assert.strictEqual(latestB.status, 200);
+      const latestBBody = (await latestB.json()) as { data: { report: unknown } };
+      assert.strictEqual(latestBBody.data.report, null);
+
+      // Career quiz printable HTML/SVG report endpoint
+      const unauthHtml = await fetch(`${baseUrl}/counselling/career-quiz/report/download`);
+      assert.strictEqual(unauthHtml.status, 401);
+
+      const missingHtml = await fetch(`${baseUrl}/counselling/career-quiz/report/download`, {
+        headers: { Authorization: `Bearer ${tokenB}` }
+      });
+      assert.strictEqual(missingHtml.status, 404);
+
+      const reportHtmlRes = await fetch(
+        `${baseUrl}/counselling/career-quiz/report/download?preview=true`,
+        {
+          headers: { Authorization: `Bearer ${tokenA}` }
+        }
+      );
+      assert.strictEqual(reportHtmlRes.status, 200);
+      const htmlText = await reportHtmlRes.text();
+      assert.ok(htmlText.includes('<svg') && htmlText.includes('Cognitive Profile Radar Chart'));
+    });
+
+    await test('11. Assessment attempts & results enforce ownership (IDOR returns 404)', async () => {
+      const attemptId = `attempt-idor-${Date.now()}`;
+      await TestAttempt.create({
+        attemptId,
+        candidateId: userIdA,
+        assessmentId: 'genius-test-v1',
+        ageGroup: '13-plus',
+        themeVariant: 'standard',
+        status: 'in_progress',
+        questionIds: [],
+        answers: [],
+        startedAt: new Date()
+      });
+
+      const idorPatch = await fetch(`${baseUrl}/attempts/${attemptId}/answers`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokenB}`
+        },
+        body: JSON.stringify({
+          answers: [{ questionId: 'q-1', selectedOptionId: 'a' }]
+        })
+      });
+      assert.strictEqual(idorPatch.status, 404);
+
+      const idorGetResult = await fetch(`${baseUrl}/results/${attemptId}`, {
+        headers: { Authorization: `Bearer ${tokenB}` }
+      });
+      assert.strictEqual(idorGetResult.status, 404);
+    });
+
+    await test('12. AI Counselling chat succeeds both without and with saved AssessmentResult & CareerQuizResult', async () => {
+      // Without saved test results (userB)
+      const noScoresRes = await fetch(`${baseUrl}/counselling/ai/chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokenB}`
+        },
+        body: JSON.stringify({
+          message: 'Analyze my Genius Test scores and career matches.',
+          focusArea: 'CAREER'
+        })
+      });
+      assert.strictEqual(noScoresRes.status, 200);
+      const noScoresBody = (await noScoresRes.json()) as { data: { reply: string } };
+      assert.ok(noScoresBody.data.reply.length > 0);
+
+      // Seed a submitted TestAttempt + AssessmentResult for userA (userA already has CareerQuizResult from test 10)
+      const aiAttemptId = `attempt-ai-${Date.now()}`;
+      await TestAttempt.create({
+        attemptId: aiAttemptId,
+        candidateId: userIdA,
+        assessmentId: 'genius-test-v1',
+        ageGroup: '13-plus',
+        themeVariant: 'standard',
+        status: 'submitted',
+        questionIds: [],
+        answers: [],
+        startedAt: new Date(),
+        submittedAt: new Date()
+      });
+      await AssessmentResult.create({
+        resultId: `res-ai-${Date.now()}`,
+        attemptId: aiAttemptId,
+        ageGroup: '13-plus',
+        overallPercentage: 84,
+        overallTier: 'Advanced',
+        totalQuestions: 10,
+        attemptedCount: 10,
+        correctCount: 8,
+        incorrectCount: 2,
+        unansweredCount: 0,
+        dimensionBreakdown: [],
+        topStrengths: ['Logical Deduction', 'Quantitative Reasoning'],
+        growthAreas: ['Visual Spatial'],
+        recommendedFocus: ['Practice 3D rotation puzzles'],
+        isIllustrative: false,
+        generatedAt: new Date()
+      });
+
+      const withScoresRes = await fetch(`${baseUrl}/counselling/ai/chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokenA}`
+        },
+        body: JSON.stringify({
+          message: 'Analyze my Genius Test scores and career matches.',
+          focusArea: 'CAREER'
+        })
+      });
+      assert.strictEqual(withScoresRes.status, 200);
+      const withScoresBody = (await withScoresRes.json()) as { data: { reply: string } };
+      assert.ok(
+        withScoresBody.data.reply.includes('84%') &&
+          withScoresBody.data.reply.includes('AI & Data Science Engineer')
+      );
+    });
+
+    await test('13. History endpoints (/results/history & /career-quiz/history) enforce 401 and user isolation', async () => {
+      const unauthResultsHist = await fetch(`${baseUrl}/results/history`);
+      assert.strictEqual(unauthResultsHist.status, 401);
+
+      const unauthQuizHist = await fetch(`${baseUrl}/counselling/career-quiz/history`);
+      assert.strictEqual(unauthQuizHist.status, 401);
+
+      // User A has both Genius Test + Career Quiz history; User B has 0 for both
+      const [resHistA, resHistB, quizHistA, quizHistB] = await Promise.all([
+        fetch(`${baseUrl}/results/history`, {
+          headers: { Authorization: `Bearer ${tokenA}` }
+        }),
+        fetch(`${baseUrl}/results/history`, {
+          headers: { Authorization: `Bearer ${tokenB}` }
+        }),
+        fetch(`${baseUrl}/counselling/career-quiz/history`, {
+          headers: { Authorization: `Bearer ${tokenA}` }
+        }),
+        fetch(`${baseUrl}/counselling/career-quiz/history`, {
+          headers: { Authorization: `Bearer ${tokenB}` }
+        })
+      ]);
+
+      assert.strictEqual(resHistA.status, 200);
+      assert.strictEqual(resHistB.status, 200);
+      assert.strictEqual(quizHistA.status, 200);
+      assert.strictEqual(quizHistB.status, 200);
+
+      const rABody = (await resHistA.json()) as { data: { count: number } };
+      const rBBody = (await resHistB.json()) as { data: { count: number } };
+      const qABody = (await quizHistA.json()) as { data: { count: number } };
+      const qBBody = (await quizHistB.json()) as { data: { count: number } };
+
+      assert.ok(rABody.data.count >= 1);
+      assert.strictEqual(rBBody.data.count, 0);
+      assert.ok(qABody.data.count >= 1);
+      assert.strictEqual(qBBody.data.count, 0);
+    });
   } finally {
+    await TestAttempt.deleteMany({ candidateId: { $in: [userIdA, userIdB] } }).catch(
+      () => {}
+    );
+    await AssessmentResult.deleteMany({ attemptId: /^attempt-ai-/ }).catch(() => {});
+    await CareerQuizResultModel.deleteMany({ userId: { $in: [userIdA, userIdB] } }).catch(
+      () => {}
+    );
     await AiCounsellingSessionModel.deleteMany({ userId: { $in: [userIdA, userIdB] } }).catch(
       () => {}
     );

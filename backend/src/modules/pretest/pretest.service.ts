@@ -3,6 +3,7 @@ import {
   PreTestIntakeDTO,
   createPreTestIntakeSchema
 } from '@geniuspie/shared';
+import { formatZodError } from '../questions/response.helper';
 import { PreTestIntake, IPreTestIntakeDocument } from './pretest-intake.model';
 import { AuthAccount } from '../auth/auth-account.model';
 import { StudentProfile } from '../knowledge-graph/student-profile.model';
@@ -10,12 +11,19 @@ import { StudentProfile } from '../knowledge-graph/student-profile.model';
 export class PreTestServiceError extends Error {
   public readonly statusCode: number;
   public readonly code: string;
+  public readonly details?: Array<{ field: string; message: string }>;
 
-  constructor(statusCode: number, code: string, message: string) {
+  constructor(
+    statusCode: number,
+    code: string,
+    message: string,
+    details?: Array<{ field: string; message: string }>
+  ) {
     super(message);
     this.name = 'PreTestServiceError';
     this.statusCode = statusCode;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -83,10 +91,12 @@ export async function savePreTestIntake(
 ): Promise<PreTestIntakeDTO> {
   const parsed = createPreTestIntakeSchema.safeParse(rawBody);
   if (!parsed.success) {
+    const formatted = formatZodError(parsed.error);
     throw new PreTestServiceError(
       400,
       'VALIDATION_ERROR',
-      parsed.error.issues[0]?.message || 'Invalid pre-test intake submission.'
+      formatted.message,
+      formatted.details
     );
   }
 

@@ -3,6 +3,7 @@ import { LucideIcon } from 'lucide-react';
 export type NavItemKey =
   | 'dashboard'
   | 'genius-test'
+  | 'my-reports'
   | 'career-scholarships'
   | 'tracker'
   | 'ai-counselor'

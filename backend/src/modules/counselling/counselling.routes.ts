@@ -4,8 +4,12 @@ import { liveSearchAiRateLimiter } from '../../middleware/rate-limit';
 import {
   cancelBookingHandler,
   createBookingHandler,
+  downloadCareerQuizReportHtmlHandler,
   getAiSessionByIdHandler,
+  getCareerQuizHistoryHandler,
+  getCareerQuizQuestionsHandler,
   getExpertByIdHandler,
+  getLatestCareerQuizHandler,
   listAiSessionsHandler,
   listExpertsHandler,
   listMyBookingsHandler,
@@ -14,6 +18,7 @@ import {
   removeSavedExpertHandler,
   rescheduleBookingHandler,
   saveExpertHandler,
+  submitCareerQuizHandler,
   validatePromoHandler
 } from './counselling.controller';
 
@@ -37,5 +42,12 @@ router.delete('/saved-experts/:expertId', requireAuth, removeSavedExpertHandler)
 router.get('/ai/sessions', requireAuth, listAiSessionsHandler);
 router.get('/ai/sessions/:sessionId', requireAuth, getAiSessionByIdHandler);
 router.post('/ai/chat', requireAuth, liveSearchAiRateLimiter, postAiChatHandler);
+
+// Career Guidance 6-Trait Quiz endpoints
+router.get('/career-quiz/questions', getCareerQuizQuestionsHandler);
+router.post('/career-quiz/submit', requireAuth, submitCareerQuizHandler);
+router.get('/career-quiz/latest', requireAuth, getLatestCareerQuizHandler);
+router.get('/career-quiz/history', requireAuth, getCareerQuizHistoryHandler);
+router.get('/career-quiz/report/download', requireAuth, downloadCareerQuizReportHtmlHandler);
 
 export const counsellingRouter = router;

@@ -71,17 +71,20 @@ export function renderMultiDimensionBarChartSvg(dims: DimensionResultDetail[]): 
 export function renderCognitiveRadarChartSvg(
   axes: Array<{ label: string; percentage: number }>
 ): string {
-  const cx = 170;
-  const cy = 145;
-  const maxR = 92;
-  const safeAxes = axes.length >= 3 ? axes.slice(0, 4) : [
-    { label: 'Logical Deduction', percentage: axes[0]?.percentage ?? 50 },
-    { label: 'Visual & Spatial', percentage: axes[1]?.percentage ?? 50 },
-    { label: 'Quantitative', percentage: axes[2]?.percentage ?? 50 },
-    { label: 'Memory & Verbal', percentage: axes[0]?.percentage ?? 50 }
-  ];
+  const cx = 210;
+  const cy = 155;
+  const maxR = 88;
+  const safeAxes =
+    axes.length >= 3
+      ? axes
+      : [
+          { label: 'Logical Deduction', percentage: axes[0]?.percentage ?? 50 },
+          { label: 'Visual & Spatial', percentage: axes[1]?.percentage ?? 50 },
+          { label: 'Quantitative', percentage: axes[2]?.percentage ?? 50 },
+          { label: 'Memory & Verbal', percentage: axes[0]?.percentage ?? 50 }
+        ];
 
-  const angles = safeAxes.map((_, i) => (-Math.PI / 2) + (i * 2 * Math.PI) / safeAxes.length);
+  const angles = safeAxes.map((_, i) => -Math.PI / 2 + (i * 2 * Math.PI) / safeAxes.length);
 
   const rings = [25, 50, 75, 100]
     .map((pct) => {
@@ -97,9 +100,10 @@ export function renderCognitiveRadarChartSvg(
     .map((a, i) => {
       const x2 = cx + maxR * Math.cos(a);
       const y2 = cy + maxR * Math.sin(a);
-      const lx = cx + (maxR + 22) * Math.cos(a);
+      const lx = cx + (maxR + 20) * Math.cos(a);
       const ly = cy + (maxR + 18) * Math.sin(a);
-      const anchor = Math.abs(Math.cos(a)) < 0.2 ? 'middle' : Math.cos(a) > 0 ? 'start' : 'end';
+      const cos = Math.cos(a);
+      const anchor = Math.abs(cos) < 0.2 ? 'middle' : cos > 0 ? 'start' : 'end';
       return `
       <line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#CBD5E1" stroke-width="1" />
       <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" font-size="10" font-weight="700" fill="#1E1B4B">${esc(safeAxes[i]!.label)} (${safeAxes[i]!.percentage}%)</text>`;
@@ -123,7 +127,7 @@ export function renderCognitiveRadarChartSvg(
     .join('');
 
   return `
-  <svg width="100%" viewBox="0 0 340 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Cognitive Profile Radar Chart">
+  <svg width="100%" viewBox="0 0 420 310" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Cognitive Profile Radar Chart">
     ${rings}
     ${spokes}
     <polygon points="${polyPts}" fill="rgba(109,40,217,0.22)" stroke="#6D28D9" stroke-width="2.5" />

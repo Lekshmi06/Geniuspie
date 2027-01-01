@@ -70,14 +70,18 @@ export interface ScholarshipCourseSummaryDTO extends ScholarshipCourseDTO {
   recommendationReason?: string;
 }
 
-export const mockSubmitAnswerSchema = z.object({
-  questionId: z.string().trim().min(1),
-  selectedIndex: z.number().int().min(-1)
-});
+export const mockSubmitAnswerSchema = z
+  .object({
+    questionId: z.string().trim().min(1),
+    selectedIndex: z.number().int().min(-1)
+  })
+  .strict();
 
-export const mockSubmitSchema = z.object({
-  answers: z.array(mockSubmitAnswerSchema).min(1, 'At least one answer must be submitted')
-});
+export const mockSubmitSchema = z
+  .object({
+    answers: z.array(mockSubmitAnswerSchema).min(1, 'At least one answer must be submitted')
+  })
+  .strict();
 
 export type MockSubmitInput = z.infer<typeof mockSubmitSchema>;
 

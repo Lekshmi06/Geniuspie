@@ -3,6 +3,8 @@ import type {
   AiCounsellingFocusArea,
   AiCounsellingMessageDTO,
   AiCounsellingSessionSummaryDTO,
+  CareerQuizQuestionDTO,
+  CareerQuizReportDTO,
   CounsellingBookingDTO,
   ExpertCounselorDTO
 } from '@geniuspie/shared';
@@ -17,16 +19,14 @@ import {
   Loader2,
   MessageSquarePlus,
   Phone,
+  Printer,
   Send,
   Sparkles,
   Square,
   Video
 } from 'lucide-react';
 import {
-  buildMockCareerReport,
   buildMockPostSessionReport,
-  CAREER_QUIZ_QUESTIONS,
-  CareerAnalyticsReport,
   CounsellingMode,
   EXPERT_SPECIALIZATIONS,
   ExpertCounselor,
@@ -35,14 +35,18 @@ import {
 } from '../data/mockCounselling';
 import {
   cancelCounsellingBooking,
+  fetchCareerQuizQuestions,
   fetchCounsellingExperts,
+  fetchLatestCareerQuiz,
   fetchMyCounsellingBookings,
   fetchSavedExperts,
   getAiCounsellingSession,
   getAiCounsellingSessions,
+  openCareerQuizReportHtml,
   removeSavedCounsellingExpert,
   saveCounsellingExpert,
-  sendAiCounsellingMessage
+  sendAiCounsellingMessage,
+  submitCareerQuiz
 } from '../api/counselling.api';
 import { ApiClientError } from '../api/unified-os.api';
 import { ExpertCard } from '../components/counselling/ExpertCard';
@@ -56,6 +60,18 @@ interface ConsultationViewProps {
 }
 
 const AI_COUNSELLING_STARTERS: Array<{ label: string; prompt: string }> = [
+  {
+    label: 'Analyze my Genius Test scores',
+    prompt: 'Analyze my Genius Test scores, strengths, and growth areas, and tell me what to focus on next.'
+  },
+  {
+    label: 'Explain my Career Quiz matches',
+    prompt: 'Explain my 6-Trait Career Quiz matches and which degree or career path fits my profile best.'
+  },
+  {
+    label: 'Build a study plan for my weak areas',
+    prompt: 'Build a practical study plan to improve my growth areas based on my assessment results.'
+  },
   {
     label: 'Explore study abroad options',
     prompt: "I'm exploring Master's programs abroad in Computer Science and want help narrowing countries."
@@ -158,9 +174,13 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
   const [checkedActionIds, setCheckedActionIds] = useState<Record<string, boolean>>({});
   const [counsellingError, setCounsellingError] = useState<string | null>(null);
 
-  // Mode 3: Career Guidance Counselling (quiz flow)
+  // Mode 3: Career Guidance Counselling (MongoDB-backed 6-trait quiz)
+  const [careerQuestions, setCareerQuestions] = useState<CareerQuizQuestionDTO[]>([]);
+  const [careerQuestionsLoading, setCareerQuestionsLoading] = useState(false);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
-  const [careerReport, setCareerReport] = useState<CareerAnalyticsReport | null>(null);
+  const [careerReport, setCareerReport] = useState<CareerQuizReportDTO | null>(null);
+  const [careerSubmitting, setCareerSubmitting] = useState(false);
+  const [careerError, setCareerError] = useState<string | null>(null);
 
   const loadExpertsAndUserState = useCallback(async () => {
     setExpertsLoading(true);
@@ -178,14 +198,16 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
 
     if (user?.id) {
       try {
-        const [bookingsRes, savedRes, aiSessionsRes] = await Promise.all([
+        const [bookingsRes, savedRes, aiSessionsRes, latestCareerRes] = await Promise.all([
           fetchMyCounsellingBookings(),
           fetchSavedExperts(),
-          getAiCounsellingSessions()
+          getAiCounsellingSessions(),
+          fetchLatestCareerQuiz().catch(() => ({ report: null }))
         ]);
         setBookings(bookingsRes.bookings);
         setSavedExpertIds(savedRes.savedExperts.map((s) => s.expertId));
         setAiSessions(aiSessionsRes.sessions);
+        setCareerReport(latestCareerRes.report);
       } catch {
         // Keep existing state if user-scoped fetch fails transiently
       }
@@ -193,12 +215,39 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
       setBookings([]);
       setSavedExpertIds([]);
       setAiSessions([]);
+      setCareerReport(null);
     }
   }, [expertTab, user?.id]);
 
   useEffect(() => {
     void loadExpertsAndUserState();
   }, [loadExpertsAndUserState]);
+
+  useEffect(() => {
+    let active = true;
+    setCareerQuestionsLoading(true);
+    fetchCareerQuizQuestions()
+      .then((res) => {
+        if (active) {
+          setCareerQuestions(res.questions);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setCareerError(
+            err instanceof Error ? err.message : 'Failed to load career quiz questions.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setCareerQuestionsLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setBookingCounselor(null);
@@ -210,6 +259,9 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
     setAiMessages([]);
     setAiHandoff(null);
     setAiError(null);
+    setQuizAnswers({});
+    setCareerReport(null);
+    setCareerError(null);
   }, [activeUserId]);
 
   useEffect(() => {
@@ -281,7 +333,7 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
       }
       getAiCounsellingSessions()
         .then((list) => setAiSessions(list.sessions))
-        .catch(() => {});
+        .catch(() => { });
     } catch (err) {
       setAiError(
         err instanceof ApiClientError
@@ -370,17 +422,39 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
     setExpertReport(
       buildMockPostSessionReport(
         expert,
-        `${booking.slotDate}, ${booking.slotTime} (${
-          booking.mode === 'AUDIO' ? 'Audio Call' : 'Video Call'
+        `${booking.slotDate}, ${booking.slotTime} (${booking.mode === 'AUDIO' ? 'Audio Call' : 'Video Call'
         })`
       )
     );
     setCheckedActionIds({});
   };
 
-  const handleSubmitCareerQuiz = (e: React.FormEvent) => {
+  const handleSubmitCareerQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
-    setCareerReport(buildMockCareerReport(quizAnswers));
+    setCareerError(null);
+    const missing = careerQuestions.filter((q) => quizAnswers[q.id] === undefined);
+    if (missing.length > 0) {
+      setCareerError(`Please answer all ${careerQuestions.length} questions before generating your report.`);
+      return;
+    }
+
+    setCareerSubmitting(true);
+    try {
+      const res = await submitCareerQuiz({
+        answers: quizAnswers
+      });
+      setCareerReport(res.report);
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setCareerError(err.message);
+      } else {
+        setCareerError(
+          err instanceof Error ? err.message : 'Failed to submit career quiz.'
+        );
+      }
+    } finally {
+      setCareerSubmitting(false);
+    }
   };
 
   return (
@@ -447,11 +521,10 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                 key={area}
                 type="button"
                 onClick={() => setAiFocusArea(area)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
-                  aiFocusArea === area
-                    ? 'bg-violet-700 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-violet-50'
-                }`}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${aiFocusArea === area
+                  ? 'bg-violet-700 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-violet-50'
+                  }`}
               >
                 {area === 'GENERAL'
                   ? 'General'
@@ -499,11 +572,10 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                   className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                 >
                   <div
-                    className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed ${
-                      msg.role === 'user'
-                        ? 'bg-violet-700 text-white rounded-br-xs'
-                        : 'bg-white border border-slate-200 text-slate-800 rounded-bl-xs shadow-2xs'
-                    }`}
+                    className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed ${msg.role === 'user'
+                      ? 'bg-violet-700 text-white rounded-br-xs'
+                      : 'bg-white border border-slate-200 text-slate-800 rounded-bl-xs shadow-2xs'
+                      }`}
                   >
                     <p className="whitespace-pre-wrap">{msg.content}</p>
                   </div>
@@ -624,22 +696,20 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setCareerSubView('experts')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
-                    careerSubView === 'experts'
-                      ? 'bg-violet-700 text-white'
-                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-violet-50'
-                  }`}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${careerSubView === 'experts'
+                    ? 'bg-violet-700 text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-violet-50'
+                    }`}
                 >
                   1-on-1 Career Experts
                 </button>
                 <button
                   type="button"
                   onClick={() => setCareerSubView('quiz')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
-                    careerSubView === 'quiz'
-                      ? 'bg-violet-700 text-white'
-                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-violet-50'
-                  }`}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${careerSubView === 'quiz'
+                    ? 'bg-violet-700 text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-violet-50'
+                    }`}
                 >
                   6-Trait Aptitude Quiz
                 </button>
@@ -658,11 +728,10 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                         key={spec}
                         type="button"
                         onClick={() => setSelectedSpec(spec)}
-                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                          selectedSpec === spec
-                            ? 'bg-violet-700 text-white'
-                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-violet-50'
-                        }`}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${selectedSpec === spec
+                          ? 'bg-violet-700 text-white'
+                          : 'bg-white border border-slate-200 text-slate-700 hover:bg-violet-50'
+                          }`}
                       >
                         {spec}
                       </button>
@@ -686,11 +755,10 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                         key={pill.id}
                         type="button"
                         onClick={() => setExpertListFilter(pill.id)}
-                        className={`px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-violet-700 text-white'
-                            : 'text-slate-600 hover:text-violet-700 hover:bg-violet-50'
-                        }`}
+                        className={`px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${active
+                          ? 'bg-violet-700 text-white'
+                          : 'text-slate-600 hover:text-violet-700 hover:bg-violet-50'
+                          }`}
                       >
                         {pill.label}
                       </button>
@@ -927,13 +995,12 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-extrabold text-indigo-950">{g.pillar}</span>
                           <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              g.status === 'Strong'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : g.status === 'Needs Focus'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-rose-100 text-rose-800'
-                            }`}
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${g.status === 'Strong'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : g.status === 'Needs Focus'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-800'
+                              }`}
                           >
                             {g.score}% • {g.status}
                           </span>
@@ -960,11 +1027,10 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                         onClick={() =>
                           setCheckedActionIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
                         }
-                        className={`w-full text-left p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ${
-                          done
-                            ? 'bg-emerald-50/70 border-emerald-200'
-                            : 'bg-slate-50 border-slate-200'
-                        }`}
+                        className={`w-full text-left p-3.5 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ${done
+                          ? 'bg-emerald-50/70 border-emerald-200'
+                          : 'bg-slate-50 border-slate-200'
+                          }`}
                       >
                         <div className="flex items-start gap-2.5 text-xs">
                           {done ? (
@@ -1014,52 +1080,73 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
                 </h3>
               </div>
 
-              <div className="space-y-5">
-                {CAREER_QUIZ_QUESTIONS.map((q, idx) => (
-                  <div
-                    key={q.id}
-                    className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-indigo-950">
-                        {idx + 1}. {q.prompt}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 text-[10px] font-bold shrink-0">
-                        {q.trait}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {q.options.map((opt) => {
-                        const chosen = quizAnswers[q.id] === opt.score;
-                        return (
-                          <button
-                            key={opt.label}
-                            type="button"
-                            onClick={() =>
-                              setQuizAnswers((prev) => ({ ...prev, [q.id]: opt.score }))
-                            }
-                            className={`px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
-                              chosen
+              {careerError && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700 font-medium">
+                  {careerError}
+                </div>
+              )}
+
+              {careerQuestionsLoading ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
+                  <Loader2 className="w-4 h-4 animate-spin text-violet-700" />
+                  <span>Loading 6-trait career quiz...</span>
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  {careerQuestions.map((q, idx) => (
+                    <div
+                      key={q.id}
+                      className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-indigo-950">
+                          {idx + 1}. {q.prompt}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 text-[10px] font-bold shrink-0">
+                          {q.trait}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {q.options.map((opt) => {
+                          const chosen = quizAnswers[q.id] === opt.score;
+                          return (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() =>
+                                setQuizAnswers((prev) => ({ ...prev, [q.id]: opt.score }))
+                              }
+                              className={`px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${chosen
                                 ? 'bg-violet-700 text-white border-violet-700'
                                 : 'bg-white text-slate-700 border-slate-200 hover:border-violet-300'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
+                                }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
 
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+                  disabled={careerSubmitting || careerQuestionsLoading || careerQuestions.length === 0}
+                  className="px-6 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
                 >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Generate Career Analytics Report</span>
+                  {careerSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                  <span>
+                    {careerSubmitting
+                      ? 'Generating Career Analytics...'
+                      : 'Generate Career Analytics Report'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -1068,19 +1155,43 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
               <div className="bg-violet-50/70 border border-violet-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <span className="text-[11px] font-bold uppercase text-violet-700">
-                    Career Guidance Analytics (Mock Preview)
+                    Career Guidance Analytics &bull; Saved to Profile
                   </span>
                   <h3 className="text-base font-extrabold text-indigo-950">
                     Your 6-Trait Profile &amp; Recommended Career Pathways
                   </h3>
+                  {careerReport.uniformProfileNote && (
+                    <p className="text-xs text-violet-800 mt-1">
+                      {careerReport.uniformProfileNote}
+                    </p>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setCareerReport(null)}
-                  className="px-3.5 py-2 rounded-xl bg-white border border-violet-200 text-xs font-bold text-violet-700 cursor-pointer"
-                >
-                  Retake Quiz
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCareerError(null);
+                      openCareerQuizReportHtml().catch((err) => {
+                        setCareerError(
+                          err instanceof Error
+                            ? err.message
+                            : 'Failed to open printable career report.'
+                        );
+                      });
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Download / Print Report</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCareerReport(null)}
+                    className="px-3.5 py-2 rounded-xl bg-white border border-violet-200 text-xs font-bold text-violet-700 cursor-pointer"
+                  >
+                    Retake Quiz
+                  </button>
+                </div>
               </div>
 
               {/* Trait Breakdown */}

@@ -4,6 +4,7 @@ export {
   CounsellingBookingModel,
   SavedExpertModel,
   PromoCodeModel,
-  AiCounsellingSessionModel
+  AiCounsellingSessionModel,
+  CareerQuizResultModel
 } from './counselling.model';
 export { ensureCounsellingSeeded } from './counselling.seed';

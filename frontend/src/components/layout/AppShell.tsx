@@ -14,6 +14,7 @@ import { WelcomeView } from '../../views/WelcomeView';
 import { ProfileSetupView } from '../../views/ProfileSetupView';
 import { DashboardView } from '../../views/DashboardView';
 import { GeniusTestView } from '../../views/GeniusTestView';
+import { MyReportsView } from '../../views/MyReportsView';
 import { ScholarshipsHubView } from '../../views/ScholarshipsHubView';
 import { AdmissionsHubView } from '../../views/AdmissionsHubView';
 import { TrackerView } from '../../views/TrackerView';
@@ -207,6 +208,8 @@ export const AppShell: React.FC = () => {
             onNavigateView={(view) => setActiveView(view)}
           />
         );
+      case 'my-reports':
+        return <MyReportsView />;
       case 'career-scholarships':
         return (
           <ScholarshipsHubView

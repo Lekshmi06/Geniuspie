@@ -693,8 +693,6 @@ export async function submitAttemptApi(
   payload: {
     answers: Record<string, string>;
     questionIds: string[];
-    ageGroup?: '7-12' | '13-plus';
-    isQaReviewMode?: boolean;
   }
 ): Promise<AssessmentResultDTO & { items?: TestReviewSummary['items'] }> {
   return apiRequest(`/attempts/${encodeURIComponent(attemptId)}/submit`, {
@@ -747,6 +745,27 @@ export async function fetchDiagnosticReport(): Promise<DiagnosticReportDTO> {
   return apiRequest<DiagnosticReportDTO>('/reports/diagnostic');
 }
 
+export interface AssessmentHistoryItemDTO {
+  attemptId: string;
+  overallPercentage: number;
+  tier: string;
+  topStrengths: string[];
+  createdAt: string;
+}
+
+export async function fetchAssessmentHistory(): Promise<{
+  count: number;
+  history: AssessmentHistoryItemDTO[];
+}> {
+  return apiRequest('/results/history');
+}
+
+export async function fetchAssessmentResultByAttemptId(
+  attemptId: string
+): Promise<AssessmentResultDTO> {
+  return apiRequest<AssessmentResultDTO>(`/results/${encodeURIComponent(attemptId)}`);
+}
+
 async function fetchReportHtmlBlob(preview: boolean): Promise<Blob> {
   const token = getStoredAuthToken();
   const qs = preview ? '?preview=true&autoprint=true' : '';
@@ -772,7 +791,7 @@ export async function downloadDiagnosticReport(): Promise<void> {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'GeniusPie-65-Page-Report.html';
+  a.download = 'GeniusPie-12-Page-Report.html';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

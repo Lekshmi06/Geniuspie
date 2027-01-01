@@ -8,8 +8,10 @@ import type {
   ExpertCounselorDTO
 } from '@geniuspie/shared';
 import { LiveGeminiClient } from '../ai-generation/gemini.client';
+import { AssessmentResult, TestAttempt } from '../results';
 import {
   AiCounsellingSessionModel,
+  CareerQuizResultModel,
   ExpertCounselorModel,
   IAiCounsellingSessionDocument
 } from './counselling.model';
@@ -84,17 +86,112 @@ async function fetchSuggestedExperts(
   return docs.map((d) => d.toJSON() as unknown as ExpertCounselorDTO);
 }
 
+interface StudentAssessmentContext {
+  hasAssessment: boolean;
+  hasCareerQuiz: boolean;
+  contextBlock: string;
+  fallbackSummary: string;
+}
+
+async function loadStudentAssessmentContext(userId: string): Promise<StudentAssessmentContext> {
+  const [recentAttempts, latestQuiz] = await Promise.all([
+    TestAttempt.find({ candidateId: userId, status: 'submitted' })
+      .sort({ submittedAt: -1, createdAt: -1 })
+      .limit(5)
+      .select('attemptId')
+      .lean(),
+    CareerQuizResultModel.findOne({ userId }).sort({ createdAt: -1 }).lean()
+  ]);
+
+  const attemptIds = recentAttempts.map((a) => a.attemptId);
+  const latestAssessment =
+    attemptIds.length > 0
+      ? await AssessmentResult.findOne({ attemptId: { $in: attemptIds } })
+          .sort({ generatedAt: -1 })
+          .lean()
+      : null;
+
+  const lines: string[] = ['STUDENT ASSESSMENT CONTEXT (Authoritative MongoDB Records):'];
+  const summaryParts: string[] = [];
+
+  if (latestAssessment) {
+    const dims = Array.isArray(latestAssessment.dimensionBreakdown)
+      ? latestAssessment.dimensionBreakdown
+          .map((d) => `${d.dimension}: ${d.percentage}% (${d.proficiencyTier})`)
+          .join(', ')
+      : '';
+    const strengths = latestAssessment.topStrengths?.length
+      ? latestAssessment.topStrengths.join('; ')
+      : 'None recorded';
+    const growth = latestAssessment.growthAreas?.length
+      ? latestAssessment.growthAreas.join('; ')
+      : 'None recorded';
+
+    lines.push(
+      `- Genius Test (Latest): Overall ${latestAssessment.overallPercentage}% (${latestAssessment.overallTier})` +
+        (dims ? ` | Dimensions: ${dims}` : '') +
+        ` | Top Strengths: ${strengths} | Growth Areas: ${growth}`
+    );
+    summaryParts.push(
+      `Your latest Genius Test score is ${latestAssessment.overallPercentage}% (${latestAssessment.overallTier})` +
+        (latestAssessment.topStrengths?.length
+          ? `, with strengths in ${latestAssessment.topStrengths.slice(0, 2).join(', ')}`
+          : '') +
+        (latestAssessment.growthAreas?.length
+          ? ` and growth areas in ${latestAssessment.growthAreas.slice(0, 2).join(', ')}`
+          : '') +
+        '.'
+    );
+  } else {
+    lines.push('- Genius Test: Not taken yet.');
+  }
+
+  if (latestQuiz) {
+    const sortedTraits = [...(latestQuiz.traits || [])].sort((a, b) => b.score - a.score);
+    const traitList = sortedTraits.map((t) => `${t.trait}: ${t.score}%`).join(', ');
+    const top2 = sortedTraits.slice(0, 2).map((t) => `${t.trait} (${t.score}%)`).join(', ');
+    const paths = (latestQuiz.topPaths || [])
+      .slice(0, 3)
+      .map((p) => `${p.title} (${p.fitScore}% Fit, Skill Gap ${p.skillGapScore}%)`)
+      .join('; ');
+
+    lines.push(
+      `- 6-Trait Career Quiz (Latest): Top 2 Traits: ${top2 || 'N/A'} | All Traits: ${traitList || 'N/A'}` +
+        (paths ? ` | Top Matched Paths: ${paths}` : '') +
+        (latestQuiz.uniformProfileNote ? ` | Note: ${latestQuiz.uniformProfileNote}` : '')
+    );
+    if (sortedTraits.length > 0 && latestQuiz.topPaths?.length) {
+      summaryParts.push(
+        `In your 6-Trait Career Quiz, your top traits are ${top2}, matching best with ${latestQuiz.topPaths[0]!.title} (${latestQuiz.topPaths[0]!.fitScore}% fit).`
+      );
+    }
+  } else {
+    lines.push('- 6-Trait Career Quiz: Not taken yet.');
+  }
+
+  return {
+    hasAssessment: Boolean(latestAssessment),
+    hasCareerQuiz: Boolean(latestQuiz),
+    contextBlock: lines.join('\n'),
+    fallbackSummary: summaryParts.join(' ')
+  };
+}
+
 function buildFallbackCounselorReply(
   message: string,
   focusArea: AiCounsellingFocusArea,
-  isFirstTurn: boolean
+  isFirstTurn: boolean,
+  assessmentCtx: StudentAssessmentContext
 ): Required<ParsedAiCounselorPayload> {
   const isHighStakes = HIGH_STAKES_REGEX.test(message);
+  const scoreNote = assessmentCtx.fallbackSummary
+    ? ` Based on your saved profile: ${assessmentCtx.fallbackSummary}`
+    : '';
 
   if (isHighStakes) {
     return {
       reply:
-        "I hear how important this decision is, and I'd love to help you unpack the options step by step. Because topics like visa refusals, final university shortlists, financial planning, or personal stress carry real stakes, AI guidance is best used for exploration rather than final decisions—I'd recommend pairing our chat with a 1-on-1 human specialist below. To help me tailor things in the meantime: what is your target intake/timeline, and which specific constraint is weighing on you most?",
+        `I hear how important this decision is, and I'd love to help you unpack the options step by step.${scoreNote} Because topics like visa refusals, final university shortlists, financial planning, or personal stress carry real stakes, AI guidance is best used for exploration rather than final decisions—I'd recommend pairing our chat with a 1-on-1 human specialist below. To help me tailor things in the meantime: what is your target intake/timeline, and which specific constraint is weighing on you most?`,
       shouldHandoffToExpert: true,
       handoffReason:
         'High-stakes guidance (visa, final shortlist, financial planning, or stress) benefits from a qualified human counselor.',
@@ -114,7 +211,7 @@ function buildFallbackCounselorReply(
     : '';
 
   return {
-    reply: `Thanks for sharing that!${firstTurnNote} To narrow this down together: ${focusPrompt}`,
+    reply: `Thanks for sharing that!${firstTurnNote}${scoreNote} To narrow this down together: ${focusPrompt}`,
     shouldHandoffToExpert: false,
     handoffReason: '',
     summaryForBooking: `${focusArea} exploration: ${message.slice(0, 220)}`
@@ -189,11 +286,13 @@ export async function sendAiCounsellingMessage(
   const focusArea = session.focusArea;
   const recentHistory = session.messages.slice(-8);
   const isFirstTurn = session.messages.length === 0;
+  const assessmentCtx = await loadStudentAssessmentContext(userId);
 
   let parsedPayload: Required<ParsedAiCounselorPayload> = buildFallbackCounselorReply(
     input.message,
     focusArea,
-    isFirstTurn
+    isFirstTurn,
+    assessmentCtx
   );
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -203,6 +302,10 @@ export async function sendAiCounsellingMessage(
 
     const sysInstruction = [
       'You are the GeniusPie AI Counselor—warm, practical, knowledgeable, and scannable.',
+      assessmentCtx.contextBlock,
+      'ASSESSMENT CONTEXT RULES:',
+      '- When relevant to the student’s question (or when they ask about their test results, strengths, weaknesses, career paths, or what to study), directly reference and comment on their actual scores, tiers, strengths, growth areas, and Career Quiz matches with concrete next steps.',
+      '- NEVER fabricate or guess test scores if a test is marked "Not taken yet"—instead, gently suggest taking the Genius Test or 6-Trait Career Quiz if it would help answer their question.',
       'DEPTH & EXAMPLES:',
       '- When the student asks for a comparison, breakdown, or options (e.g., Germany vs. UK, scholarships, or career paths), give a substantive, structured answer (3-5 short bullet points or sections) with realistic approximate ranges and concrete examples:',
       '  • Tuition & living costs with ballpark currency ranges (e.g., EUR, GBP, USD, INR).',

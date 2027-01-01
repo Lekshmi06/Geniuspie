@@ -11,7 +11,8 @@ function handlePreTestError(res: Response, err: unknown, fallback: string): void
   if (err instanceof PreTestServiceError) {
     sendApiResponse(res, err.statusCode, null, {
       code: err.code,
-      message: err.message
+      message: err.message,
+      ...(err.details ? { details: err.details } : {})
     });
     return;
   }

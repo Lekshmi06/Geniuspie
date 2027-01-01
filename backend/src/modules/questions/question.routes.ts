@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAdminRole } from '../admin/admin.middleware';
+import { requireAuth } from '../auth/auth.middleware';
 import {
   createQuestionHandler,
   listQuestionsHandler,
@@ -13,8 +14,8 @@ import {
 const router = Router();
 
 // Candidate assessment delivery and submission endpoints
-router.get('/candidate-session', getCandidateSessionHandler);
-router.post('/submit-session', submitTestSessionHandler);
+router.get('/candidate-session', requireAuth, getCandidateSessionHandler);
+router.post('/submit-session', requireAuth, submitTestSessionHandler);
 
 // REST API Endpoints for Question Bank Management
 // Note: Authentication and Role-Based Access Controls (RBAC) are pending in future milestones.

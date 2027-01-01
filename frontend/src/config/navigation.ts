@@ -1,6 +1,7 @@
 import {
   LayoutDashboard,
   Sparkles,
+  FileText,
   GraduationCap,
   Landmark,
   KanbanSquare,
@@ -32,6 +33,13 @@ export const NAVIGATION_ITEMS: NavItemConfig[] = [
     description: 'Cognitive & aptitude assessment runner',
     icon: Sparkles,
     badge: 'Core',
+    category: 'genius-test'
+  },
+  {
+    id: 'my-reports',
+    label: 'Past Tests & Results',
+    description: 'History of Genius Tests, Career Quizzes & LMS mock scores',
+    icon: FileText,
     category: 'genius-test'
   },
 

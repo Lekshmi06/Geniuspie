@@ -4,8 +4,10 @@ import {
   MockSubmitResponseDTO,
   ScholarshipCourseCategory,
   ScholarshipCourseSummaryDTO,
+  ValidationErrorDetail,
   mockSubmitSchema
 } from '@geniuspie/shared';
+import { formatZodError } from '../questions/response.helper';
 import {
   IScholarshipCourseDocument,
   ScholarshipCourse
@@ -22,12 +24,19 @@ import {
 export class LmsServiceError extends Error {
   public readonly statusCode: number;
   public readonly code: string;
+  public readonly details?: ValidationErrorDetail[];
 
-  constructor(statusCode: number, code: string, message: string) {
+  constructor(
+    statusCode: number,
+    code: string,
+    message: string,
+    details?: ValidationErrorDetail[]
+  ) {
     super(message);
     this.name = 'LmsServiceError';
     this.statusCode = statusCode;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -269,10 +278,12 @@ export async function submitCourseMockTest(
 ): Promise<MockSubmitResponseDTO> {
   const parsed = mockSubmitSchema.safeParse(rawBody);
   if (!parsed.success) {
+    const formatted = formatZodError(parsed.error);
     throw new LmsServiceError(
       400,
       'VALIDATION_ERROR',
-      parsed.error.issues[0]?.message || 'Invalid mock test submission.'
+      formatted.message,
+      formatted.details
     );
   }
 

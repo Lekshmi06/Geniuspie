@@ -13,8 +13,9 @@ import {
   QuestionNotFoundError,
   DraftAccessForbiddenError
 } from './question.service';
-import { sendApiResponse } from './response.helper';
-import { resolveCandidateUserId } from '../knowledge-graph/profile-tracker.controller';
+import { ZodError, type ZodIssue } from 'zod';
+import { RequestWithAuth } from '../auth/auth.middleware';
+import { formatZodError, sendApiResponse } from './response.helper';
 
 /**
  * Attaches notice header regarding pending authentication/authorization.
@@ -31,10 +32,12 @@ function applySecurityNotice(res: Response): void {
  */
 function handleControllerError(res: Response, error: unknown): void {
   if (error instanceof QuestionValidationError) {
+    const zodErr = new ZodError(error.issues as ZodIssue[]);
+    const formatted = formatZodError(zodErr);
     sendApiResponse(res, 400, null, {
-      code: error.code,
-      message: error.message,
-      issues: error.issues
+      code: 'VALIDATION_ERROR',
+      message: formatted.message || error.message,
+      details: formatted.details
     });
     return;
   }
@@ -226,7 +229,15 @@ export async function getCandidateSessionHandler(
   res: Response
 ): Promise<void> {
   try {
-    const candidateId = resolveCandidateUserId(req);
+    const authReq = req as RequestWithAuth;
+    const candidateId = authReq.authUser?.userId;
+    if (!candidateId) {
+      sendApiResponse(res, 401, null, {
+        code: 'UNAUTHORIZED',
+        message: 'Authentication is required.'
+      });
+      return;
+    }
     const result = await getCandidateSessionQuestions(req.query, candidateId);
     sendApiResponse(res, 200, {
       attemptId: result.attemptId,

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { AssessmentResultDTO } from './result.schema.js';
 import type { PreTestIntakeDTO } from './pretest.schema.js';
+import type { CareerQuizReportDTO } from './counselling.schema.js';
 
 export const reportSectionSchema = z.object({
   sectionNumber: z.number().int().min(1),
@@ -37,10 +38,21 @@ export interface ReportQuestionTypeStat {
   percentage: number;
 }
 
+export interface ReportItemReviewDTO {
+  questionId: string;
+  title: string;
+  dimension: string;
+  questionType: string;
+  yourAnswer: string;
+  correctAnswer: string;
+  isCorrect: boolean;
+  explanation: string;
+}
+
 export interface DiagnosticReportDTO {
   reportId: string;
   generatedAt: string;
-  pageCount: 65;
+  pageCount: 12;
   user: {
     userId: string;
     fullName: string;
@@ -53,7 +65,9 @@ export interface DiagnosticReportDTO {
   };
   preTestIntake?: PreTestIntakeDTO;
   assessment: AssessmentResultDTO;
+  careerQuiz?: CareerQuizReportDTO | null;
   questionTypeBreakdown?: ReportQuestionTypeStat[];
+  itemReviews?: ReportItemReviewDTO[];
   careerPathways: ReportCareerPathway[];
   weeklyHabits: ReportWeeklyHabit[];
   tableOfContents: ReportSectionDTO[];

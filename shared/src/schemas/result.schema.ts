@@ -26,12 +26,14 @@ export function getProficiencyTier(percentage: number): ProficiencyTier {
   return 'Developing';
 }
 
-export const attemptAnswerItemSchema = z.object({
-  questionId: z.string().min(1, 'questionId is required'),
-  selectedOptionId: z.string().min(1, 'selectedOptionId is required'),
-  timeSpentMs: z.number().int().min(0).optional(),
-  answeredAt: z.string().optional()
-});
+export const attemptAnswerItemSchema = z
+  .object({
+    questionId: z.string().min(1, 'questionId is required'),
+    selectedOptionId: z.string().min(1, 'selectedOptionId is required'),
+    timeSpentMs: z.number().int().min(0).optional(),
+    answeredAt: z.string().optional()
+  })
+  .strict();
 
 export type AttemptAnswerItem = z.infer<typeof attemptAnswerItemSchema>;
 
@@ -52,14 +54,30 @@ export const testAttemptSchema = z.object({
 
 export type TestAttemptDTO = z.infer<typeof testAttemptSchema>;
 
-export const saveAttemptAnswersInputSchema = z.object({
-  answers: z.union([
-    z.array(attemptAnswerItemSchema),
-    attemptAnswerItemSchema
-  ])
-});
+export const saveAttemptAnswersInputSchema = z
+  .object({
+    answers: z.union([
+      z.array(attemptAnswerItemSchema),
+      attemptAnswerItemSchema
+    ])
+  })
+  .strict();
 
 export type SaveAttemptAnswersInput = z.infer<typeof saveAttemptAnswersInputSchema>;
+
+export const submitAttemptInputSchema = z
+  .object({
+    answers: z
+      .union([
+        z.array(attemptAnswerItemSchema),
+        z.record(z.string(), z.string().nullable().optional())
+      ])
+      .optional(),
+    questionIds: z.array(z.string()).optional()
+  })
+  .strict();
+
+export type SubmitAttemptInput = z.infer<typeof submitAttemptInputSchema>;
 
 export const dimensionResultDetailSchema = z.object({
   dimension: z.string().min(1),

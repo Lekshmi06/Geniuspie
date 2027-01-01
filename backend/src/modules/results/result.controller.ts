@@ -1,23 +1,41 @@
 import { Request, Response } from 'express';
+import type { ZodIssue } from 'zod';
+import { ZodError } from 'zod';
+import { submitAttemptInputSchema } from '@geniuspie/shared';
 import {
   saveAttemptAnswers,
   submitAndGenerateResult,
   getAssessmentResultByAttemptId,
+  getAssessmentResultHistoryForUser,
   getLatestAssessmentResultForUser,
   AttemptNotFoundError,
   AttemptAlreadySubmittedError,
   ResultNotFoundError
 } from './result.service';
-import { sendApiResponse } from '../questions/response.helper';
+import { formatZodError, sendApiResponse } from '../questions/response.helper';
 import { QuestionValidationError, DraftAccessForbiddenError } from '../questions/question.service';
-import { resolveCandidateUserId } from '../knowledge-graph/profile-tracker.controller';
+import { RequestWithAuth } from '../auth/auth.middleware';
+
+function getVerifiedUserId(req: Request, res: Response): string | null {
+  const authReq = req as RequestWithAuth;
+  if (!authReq.authUser?.userId) {
+    sendApiResponse(res, 401, null, {
+      code: 'UNAUTHORIZED',
+      message: 'Authentication is required.'
+    });
+    return null;
+  }
+  return authReq.authUser.userId;
+}
 
 function handleResultControllerError(res: Response, error: unknown): void {
   if (error instanceof QuestionValidationError) {
+    const zodErr = new ZodError(error.issues as ZodIssue[]);
+    const formatted = formatZodError(zodErr);
     sendApiResponse(res, 400, null, {
-      code: error.code,
-      message: error.message,
-      issues: error.issues
+      code: 'VALIDATION_ERROR',
+      message: formatted.message || error.message,
+      details: formatted.details
     });
     return;
   }
@@ -70,6 +88,9 @@ export async function saveAttemptAnswersHandler(
   res: Response
 ): Promise<void> {
   try {
+    const userId = getVerifiedUserId(req, res);
+    if (!userId) return;
+
     const attemptId = req.params['attemptId'];
     if (!attemptId) {
       sendApiResponse(res, 400, null, {
@@ -78,7 +99,7 @@ export async function saveAttemptAnswersHandler(
       });
       return;
     }
-    const result = await saveAttemptAnswers(attemptId, req.body);
+    const result = await saveAttemptAnswers(attemptId, req.body, userId);
     sendApiResponse(res, 200, result);
   } catch (error) {
     handleResultControllerError(res, error);
@@ -95,6 +116,9 @@ export async function submitAttemptHandler(
   res: Response
 ): Promise<void> {
   try {
+    const userId = getVerifiedUserId(req, res);
+    if (!userId) return;
+
     const attemptId = req.params['attemptId'];
     if (!attemptId) {
       sendApiResponse(res, 400, null, {
@@ -103,13 +127,41 @@ export async function submitAttemptHandler(
       });
       return;
     }
-    const candidateId = resolveCandidateUserId(req);
+
+    const parsed = submitAttemptInputSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const formatted = formatZodError(parsed.error);
+      sendApiResponse(res, 400, null, {
+        code: 'VALIDATION_ERROR',
+        message: formatted.message,
+        details: formatted.details
+      });
+      return;
+    }
+
     const result = await submitAndGenerateResult({
       attemptId,
-      candidateId,
-      ...req.body
+      candidateId: userId,
+      answers: parsed.data.answers,
+      questionIds: parsed.data.questionIds,
+      isQaReviewMode: false
     });
     sendApiResponse(res, 200, result);
+  } catch (error) {
+    handleResultControllerError(res, error);
+  }
+}
+
+export async function getAssessmentResultHistoryHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const userId = getVerifiedUserId(req, res);
+    if (!userId) return;
+
+    const history = await getAssessmentResultHistoryForUser(userId);
+    sendApiResponse(res, 200, { count: history.length, history });
   } catch (error) {
     handleResultControllerError(res, error);
   }
@@ -120,7 +172,9 @@ export async function getLatestAssessmentResultHandler(
   res: Response
 ): Promise<void> {
   try {
-    const userId = resolveCandidateUserId(req);
+    const userId = getVerifiedUserId(req, res);
+    if (!userId) return;
+
     const result = await getLatestAssessmentResultForUser(userId);
     if (!result) {
       sendApiResponse(res, 404, null, {
@@ -144,6 +198,9 @@ export async function getAssessmentResultHandler(
   res: Response
 ): Promise<void> {
   try {
+    const userId = getVerifiedUserId(req, res);
+    if (!userId) return;
+
     const attemptId = req.params['attemptId'];
     if (!attemptId) {
       sendApiResponse(res, 400, null, {
@@ -152,7 +209,7 @@ export async function getAssessmentResultHandler(
       });
       return;
     }
-    const result = await getAssessmentResultByAttemptId(attemptId);
+    const result = await getAssessmentResultByAttemptId(attemptId, userId);
     if (!result) {
       sendApiResponse(res, 404, null, {
         code: 'RESULT_NOT_FOUND',

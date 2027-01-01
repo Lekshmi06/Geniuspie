@@ -3,15 +3,23 @@ import type {
   AiCounsellingResponseDTO,
   AiCounsellingSessionDetailDTO,
   AiCounsellingSessionSummaryDTO,
+  CareerQuizQuestionDTO,
+  CareerQuizReportDTO,
   CounsellingBookingDTO,
   CreateBookingInput,
   ExpertCounselorDTO,
   PromoValidationDTO,
   RescheduleBookingInput,
   SavedExpertDTO,
+  SubmitCareerQuizInput,
   ValidatePromoInput
 } from '@geniuspie/shared';
-import { apiRequest } from './unified-os.api';
+import {
+  ApiClientError,
+  apiRequest,
+  getApiBaseUrl,
+  getStoredAuthToken
+} from './unified-os.api';
 
 export async function fetchCounsellingExperts(filters?: {
   category?: 'admissions' | 'career';
@@ -130,4 +138,65 @@ export async function getAiCounsellingSession(
   sessionId: string
 ): Promise<{ session: AiCounsellingSessionDetailDTO }> {
   return apiRequest(`/counselling/ai/sessions/${encodeURIComponent(sessionId)}`);
+}
+
+export async function fetchCareerQuizQuestions(): Promise<{
+  count: number;
+  questions: CareerQuizQuestionDTO[];
+}> {
+  return apiRequest('/counselling/career-quiz/questions');
+}
+
+export async function submitCareerQuiz(
+  payload: SubmitCareerQuizInput
+): Promise<{ report: CareerQuizReportDTO }> {
+  return apiRequest('/counselling/career-quiz/submit', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchLatestCareerQuiz(): Promise<{
+  report: CareerQuizReportDTO | null;
+}> {
+  return apiRequest('/counselling/career-quiz/latest');
+}
+
+export interface CareerQuizHistoryItemDTO {
+  id: string;
+  topTrait: string;
+  secondTrait: string;
+  fitScore: number;
+  skillGapScore: number;
+  uniformProfileNote: string | null;
+  createdAt: string;
+}
+
+export async function fetchCareerQuizHistory(): Promise<{
+  count: number;
+  history: CareerQuizHistoryItemDTO[];
+}> {
+  return apiRequest('/counselling/career-quiz/history');
+}
+
+export async function openCareerQuizReportHtml(): Promise<void> {
+  const token = getStoredAuthToken();
+  const res = await fetch(
+    `${getApiBaseUrl()}/counselling/career-quiz/report/download?preview=true&autoprint=true`,
+    {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined
+    }
+  );
+  if (!res.ok) {
+    throw new ApiClientError(
+      'REPORT_DOWNLOAD_FAILED',
+      `Failed to load career quiz report (HTTP ${res.status})`,
+      res.status
+    );
+  }
+  const html = await res.text();
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  window.open(url, '_blank', 'noopener,noreferrer');
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

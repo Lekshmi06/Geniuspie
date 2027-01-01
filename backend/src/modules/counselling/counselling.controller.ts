@@ -4,6 +4,7 @@ import {
   createBookingSchema,
   rescheduleBookingSchema,
   saveExpertSchema,
+  submitCareerQuizSchema,
   validatePromoSchema
 } from '@geniuspie/shared';
 import { formatZodError, sendApiResponse } from '../questions/response.helper';
@@ -26,6 +27,13 @@ import {
   listAiCounsellingSessions,
   sendAiCounsellingMessage
 } from './ai-counselling.service';
+import {
+  CAREER_QUIZ_QUESTIONS_CATALOG,
+  getCareerQuizHistoryForUser,
+  getLatestCareerQuizForUser,
+  submitCareerQuizForUser
+} from './career-quiz.service';
+import { buildCareerQuizReportHtml } from './career-quiz-report.builder';
 
 function handleCounsellingError(res: Response, err: unknown, fallbackMessage: string): void {
   if (err instanceof CounsellingServiceError) {
@@ -253,5 +261,90 @@ export async function postAiChatHandler(req: Request, res: Response): Promise<vo
     sendApiResponse(res, 200, result);
   } catch (err) {
     handleCounsellingError(res, err, 'Failed to process AI counselling message.');
+  }
+}
+
+export function getCareerQuizQuestionsHandler(_req: Request, res: Response): void {
+  sendApiResponse(res, 200, {
+    count: CAREER_QUIZ_QUESTIONS_CATALOG.length,
+    questions: CAREER_QUIZ_QUESTIONS_CATALOG
+  });
+}
+
+export async function submitCareerQuizHandler(req: Request, res: Response): Promise<void> {
+  try {
+    const userId = getAuthenticatedUserId(req);
+    const parsed = submitCareerQuizSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const formatted = formatZodError(parsed.error);
+      sendApiResponse(res, 400, null, {
+        code: 'VALIDATION_ERROR',
+        message: formatted.message,
+        details: formatted.details
+      });
+      return;
+    }
+
+    const report = await submitCareerQuizForUser(userId, parsed.data);
+    sendApiResponse(res, 201, { report });
+  } catch (err) {
+    handleCounsellingError(res, err, 'Failed to submit career quiz.');
+  }
+}
+
+export async function getLatestCareerQuizHandler(req: Request, res: Response): Promise<void> {
+  try {
+    const userId = getAuthenticatedUserId(req);
+    const report = await getLatestCareerQuizForUser(userId);
+    sendApiResponse(res, 200, { report });
+  } catch (err) {
+    handleCounsellingError(res, err, 'Failed to load latest career quiz report.');
+  }
+}
+
+export async function getCareerQuizHistoryHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const userId = getAuthenticatedUserId(req);
+    const history = await getCareerQuizHistoryForUser(userId);
+    sendApiResponse(res, 200, { count: history.length, history });
+  } catch (err) {
+    handleCounsellingError(res, err, 'Failed to load career quiz history.');
+  }
+}
+
+export async function downloadCareerQuizReportHtmlHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const userId = getAuthenticatedUserId(req);
+    const report = await getLatestCareerQuizForUser(userId);
+    if (!report) {
+      sendApiResponse(res, 404, null, {
+        code: 'REPORT_NOT_FOUND',
+        message: 'No completed career quiz report found for this account.'
+      });
+      return;
+    }
+
+    const isPreview = req.query.preview === 'true';
+    const autoPrint = req.query.autoprint === 'true';
+    const candidateName =
+      (req as RequestWithAuth).authUser?.email?.split('@')[0] || 'Candidate';
+    const html = buildCareerQuizReportHtml(report, { candidateName, autoPrint });
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      isPreview
+        ? 'inline; filename="GeniusPie-Career-Quiz-Report.html"'
+        : 'attachment; filename="GeniusPie-Career-Quiz-Report.html"'
+    );
+    res.status(200).send(html);
+  } catch (err) {
+    handleCounsellingError(res, err, 'Failed to render career quiz report HTML.');
   }
 }

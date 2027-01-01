@@ -5,7 +5,11 @@ import {
   upsertStudentProfileSchema,
   createApplicationTrackerSchema,
   scholarshipChatInputSchema,
-  refreshLiveProgramInputSchema
+  refreshLiveProgramInputSchema,
+  saveAttemptAnswersInputSchema,
+  submitAttemptInputSchema,
+  testSubmissionInputSchema,
+  mockSubmitSchema
 } from '@geniuspie/shared';
 import { createApp } from '../src/app';
 import { formatZodError } from '../src/modules/questions/response.helper';
@@ -268,6 +272,33 @@ async function run() {
       [
         'upsertStudentProfileSchema',
         upsertStudentProfileSchema.safeParse({ userId: 'u1', unknownFlag: true })
+      ],
+      [
+        'saveAttemptAnswersInputSchema',
+        saveAttemptAnswersInputSchema.safeParse({
+          answers: [{ questionId: 'q1', selectedOptionId: 'a' }],
+          extraField: true
+        })
+      ],
+      [
+        'submitAttemptInputSchema',
+        submitAttemptInputSchema.safeParse({ isQaReviewMode: true })
+      ],
+      [
+        'testSubmissionInputSchema',
+        testSubmissionInputSchema.safeParse({
+          assessmentId: 'genius-test-v1',
+          ageGroup: '13-plus',
+          answers: [{ questionId: 'q1', selectedOptionId: 'a' }],
+          candidateId: 'spoofed-id'
+        })
+      ],
+      [
+        'mockSubmitSchema',
+        mockSubmitSchema.safeParse({
+          answers: [{ questionId: 'q1', selectedIndex: 0 }],
+          extraField: 'bad'
+        })
       ]
     ] as const) {
       assert.strictEqual(result.success, false, `${label} should reject unknown keys`);
@@ -275,6 +306,27 @@ async function run() {
       assert.ok(formatted.message.length > 0 && formatted.details.length > 0);
     }
     console.log('  [PASS] Strict write schemas reject unknown keys with formatZodError details');
+
+    // 13. Unauthenticated Genius Test, Attempts & Results endpoints return 401 UNAUTHORIZED
+    for (const [method, path, body] of [
+      ['GET', '/api/v1/questions/candidate-session', undefined],
+      ['POST', '/api/v1/questions/submit-session', { assessmentId: 'genius-test-v1', ageGroup: '13-plus', answers: [] }],
+      ['PATCH', '/api/v1/attempts/att-1/answers', { answers: [{ questionId: 'q1', selectedOptionId: 'a' }] }],
+      ['POST', '/api/v1/attempts/att-1/submit', {}],
+      ['GET', '/api/v1/results/latest', undefined],
+      ['GET', '/api/v1/results/att-1', undefined]
+    ] as const) {
+      const res = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined
+      });
+      assert.strictEqual(res.status, 401, `${method} ${path} should return 401 when unauthenticated`);
+      const json = (await res.json()) as { success: boolean; error?: { code?: string } };
+      assert.strictEqual(json.success, false);
+      assert.strictEqual(json.error?.code, 'UNAUTHORIZED');
+    }
+    console.log('  [PASS] Genius Test, Attempts & Results endpoints return 401 UNAUTHORIZED without token');
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve()))

@@ -17,7 +17,8 @@ function handleLmsError(res: Response, err: unknown, fallback: string): void {
   if (err instanceof LmsServiceError) {
     sendApiResponse(res, err.statusCode, null, {
       code: err.code,
-      message: err.message
+      message: err.message,
+      ...(err.details && err.details.length > 0 ? { details: err.details } : {})
     });
     return;
   }

@@ -115,7 +115,8 @@ export async function createTestAttempt(params: {
  */
 export async function saveAttemptAnswers(
   attemptId: string,
-  rawInput: unknown
+  rawInput: unknown,
+  userId?: string
 ): Promise<{ attemptId: string; answersSaved: number; status: string; answers: AttemptAnswerItem[] }> {
   const parseResult = saveAttemptAnswersInputSchema.safeParse(rawInput);
   if (!parseResult.success) {
@@ -126,7 +127,7 @@ export async function saveAttemptAnswers(
   }
 
   const attempt = await TestAttempt.findOne({ attemptId }).exec();
-  if (!attempt) {
+  if (!attempt || (userId && attempt.candidateId && attempt.candidateId !== userId)) {
     throw new AttemptNotFoundError(attemptId);
   }
 
@@ -195,6 +196,14 @@ export async function submitAndGenerateResult(
 
   if (targetAttemptId) {
     attempt = await TestAttempt.findOne({ attemptId: targetAttemptId }).exec();
+    if (
+      attempt &&
+      options.candidateId &&
+      attempt.candidateId &&
+      attempt.candidateId !== options.candidateId
+    ) {
+      throw new AttemptNotFoundError(targetAttemptId);
+    }
     // If the attempt was already submitted, check if the AssessmentResult exists and return it
     if (attempt && attempt.status === 'submitted') {
       const existingResult = await AssessmentResult.findOne({ attemptId: targetAttemptId }).exec();
@@ -512,8 +521,16 @@ export async function submitAndGenerateResult(
  * Retrieves a persisted AssessmentResult by attemptId.
  */
 export async function getAssessmentResultByAttemptId(
-  attemptId: string
+  attemptId: string,
+  userId?: string
 ): Promise<AssessmentResultDTO | null> {
+  if (userId) {
+    const attempt = await TestAttempt.findOne({ attemptId }).lean();
+    if (!attempt || (attempt.candidateId && attempt.candidateId !== userId)) {
+      return null;
+    }
+  }
+
   const doc = await AssessmentResult.findOne({ attemptId }).lean();
   if (!doc) {
     return null;
@@ -563,4 +580,47 @@ export async function getLatestAssessmentResultForUser(
   }
 
   return getAssessmentResultByAttemptId(latestAttempt.attemptId);
+}
+
+export interface AssessmentHistoryItem {
+  attemptId: string;
+  overallPercentage: number;
+  tier: string;
+  topStrengths: string[];
+  createdAt: string;
+}
+
+/**
+ * Retrieves all persisted AssessmentResult records for the authenticated user, newest first.
+ */
+export async function getAssessmentResultHistoryForUser(
+  userId: string
+): Promise<AssessmentHistoryItem[]> {
+  const [attempts, profile] = await Promise.all([
+    TestAttempt.find({ candidateId: userId, status: 'submitted' })
+      .select('attemptId')
+      .lean(),
+    StudentProfile.findOne({ userId }).select('attemptId').lean()
+  ]);
+
+  const attemptIdSet = new Set(attempts.map((a) => a.attemptId));
+  if (profile?.attemptId) {
+    attemptIdSet.add(profile.attemptId);
+  }
+  const attemptIds = Array.from(attemptIdSet);
+  if (attemptIds.length === 0) {
+    return [];
+  }
+
+  const docs = await AssessmentResult.find({ attemptId: { $in: attemptIds } })
+    .sort({ generatedAt: -1, createdAt: -1 })
+    .lean();
+
+  return docs.map((doc) => ({
+    attemptId: doc.attemptId,
+    overallPercentage: doc.overallPercentage,
+    tier: doc.overallTier,
+    topStrengths: doc.topStrengths || [],
+    createdAt: (doc.generatedAt ?? doc.createdAt).toISOString()
+  }));
 }

@@ -58,8 +58,8 @@ export async function downloadDiagnosticReportHtmlHandler(
     res.setHeader(
       'Content-Disposition',
       isPreview
-        ? 'inline; filename="GeniusPie-65-Page-Report.html"'
-        : 'attachment; filename="GeniusPie-65-Page-Report.html"'
+        ? 'inline; filename="GeniusPie-12-Page-Report.html"'
+        : 'attachment; filename="GeniusPie-12-Page-Report.html"'
     );
     res.status(200).send(html);
   } catch (err) {

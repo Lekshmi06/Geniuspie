@@ -142,6 +142,15 @@ export const PreTestWizard: React.FC<PreTestWizardProps> = ({
   const computedAge = useMemo(() => computeAgeFromDobInput(dateOfBirth), [dateOfBirth]);
 
   useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    const mainEl = document.querySelector('main');
+    if (mainEl) {
+      mainEl.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      mainEl.scrollTop = 0;
+    }
+  }, [step]);
+
+  useEffect(() => {
     fetchPreTestIntake()
       .then((res) => {
         if (res.intake) {
@@ -238,7 +247,11 @@ export const PreTestWizard: React.FC<PreTestWizardProps> = ({
           bloodGroup: bloodGroup || undefined,
           ethnicity: ethnicity.trim() || undefined,
           email: email.trim().toLowerCase(),
-          phone: phone.trim() ? `${countryCode} ${phone.trim()}`.trim() : undefined
+          phone: phone.trim()
+            ? phone.trim().startsWith('+')
+              ? phone.trim().slice(0, 30)
+              : `${countryCode} ${phone.trim()}`.trim().slice(0, 30)
+            : undefined
         },
         goals,
         situation,
@@ -1230,6 +1243,11 @@ export const PreTestWizard: React.FC<PreTestWizardProps> = ({
           </div>
 
           {/* Confirmation & Launch */}
+          {error && (
+            <div className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-red-700">
+              {error}
+            </div>
+          )}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm">
             <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer">
               <input

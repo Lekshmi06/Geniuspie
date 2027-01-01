@@ -33,7 +33,6 @@ import {
 } from '../api/unified-os.api';
 import { UserProfile } from '../types/journey';
 import { NavItemKey } from '../types/navigation';
-import { MOCK_GENIUS_TEST_RESULTS } from '../data/mockTestResults';
 import { StaticTestResultsData } from '../types/testResults';
 
 interface GeniusTestResultsViewProps {
@@ -47,7 +46,7 @@ interface GeniusTestResultsViewProps {
 
 export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
   userProfile,
-  resultsData = MOCK_GENIUS_TEST_RESULTS,
+  resultsData,
   persistedResult,
   reviewSummary,
   onRetakeTest,
@@ -57,7 +56,7 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
   const [showDeveloperQa, setShowDeveloperQa] = useState<boolean>(false);
   const [qaFilter, setQaFilter] = useState<'all' | 'correct' | 'incorrect' | 'unanswered'>('all');
 
-  // 65-Page Diagnostic Report Modal State
+  // 12-Page Diagnostic Report Modal State
   const [reportModalOpen, setReportModalOpen] = useState<boolean>(false);
   const [reportLoading, setReportLoading] = useState<boolean>(false);
   const [reportError, setReportError] = useState<string | null>(null);
@@ -67,65 +66,98 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
 
   const isIllustrative = !persistedResult;
 
-  const activeResultsData: StaticTestResultsData = persistedResult
+  const activeResultsData: StaticTestResultsData | null = persistedResult
     ? {
-        ...resultsData,
-        assessmentName: `Genius Cognitive & Aptitude Diagnostic (${persistedResult.ageGroup})`,
-        overallScore: persistedResult.overallPercentage,
+      candidateName:
+        user?.fullName || profile?.fullName || userProfile?.fullName || 'Candidate',
+      assessmentName: `Genius Cognitive & Aptitude Diagnostic (${persistedResult.ageGroup})`,
+      assessmentVersion: 'v1.0',
+      careerAlignments: [],
+      disclaimer:
+        'Deterministic raw/percentage proficiency summary based on completed assessment responses. Non-clinical educational guidance only.',
+      overallScore: persistedResult.overallPercentage,
+      maxScore: 100,
+      performanceLabel: persistedResult.overallTier,
+      completionDate: new Date(persistedResult.generatedAt).toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric'
+      }),
+      performanceSummary: {
+        totalQuestions: persistedResult.totalQuestions,
+        attempted: persistedResult.attemptedCount,
+        correct: persistedResult.correctCount,
+        incorrect: persistedResult.incorrectCount,
+        unanswered: persistedResult.unansweredCount,
+        attemptedRate:
+          persistedResult.totalQuestions > 0
+            ? Math.round((persistedResult.attemptedCount / persistedResult.totalQuestions) * 100)
+            : 0,
+        accuracyRate:
+          persistedResult.attemptedCount > 0
+            ? Math.round((persistedResult.correctCount / persistedResult.attemptedCount) * 100)
+            : 0
+      },
+      dimensions: persistedResult.dimensionBreakdown.map((d) => ({
+        id: d.dimension,
+        name: d.dimension.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+        score: d.percentage,
         maxScore: 100,
-        performanceLabel: persistedResult.overallTier,
-        completionDate: new Date(persistedResult.generatedAt).toLocaleDateString('en-US', {
-          year: 'numeric',
-          month: 'short',
-          day: 'numeric'
-        }),
-        performanceSummary: {
-          totalQuestions: persistedResult.totalQuestions,
-          attempted: persistedResult.attemptedCount,
-          correct: persistedResult.correctCount,
-          incorrect: persistedResult.incorrectCount,
-          unanswered: persistedResult.unansweredCount,
-          attemptedRate:
-            persistedResult.totalQuestions > 0
-              ? Math.round((persistedResult.attemptedCount / persistedResult.totalQuestions) * 100)
-              : 0,
-          accuracyRate:
-            persistedResult.attemptedCount > 0
-              ? Math.round((persistedResult.correctCount / persistedResult.attemptedCount) * 100)
-              : 0
-        },
-        dimensions: persistedResult.dimensionBreakdown.map((d) => ({
-          id: d.dimension,
-          name: d.dimension.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
-          score: d.percentage,
-          maxScore: 100,
-          level:
-            d.proficiencyTier === 'Exceptional' || d.proficiencyTier === 'Advanced'
-              ? ('Advanced' as const)
-              : d.proficiencyTier === 'Proficient'
-                ? ('Proficient' as const)
-                : ('Developing' as const),
-          description: d.insightSummary
-        })),
-        strengths: persistedResult.topStrengths.map((s, idx) => ({
-          id: `str-${idx}`,
-          title: s,
-          context: 'Observed from deterministic dimension accuracy.'
-        })),
-        areasForImprovement: persistedResult.growthAreas.map((g, idx) => ({
-          id: `imp-${idx}`,
-          title: g,
-          action: 'Focus practice sessions in this cognitive dimension.'
-        })),
-        recommendations: persistedResult.recommendedFocus.map((r, idx) => ({
-          id: `rec-${idx}`,
-          activity: r,
-          focusArea: 'Cognitive Skill Building',
-          description: r,
-          difficulty: 'Intermediate' as const
-        }))
-      }
-    : resultsData;
+        level:
+          d.proficiencyTier === 'Exceptional' || d.proficiencyTier === 'Advanced'
+            ? ('Advanced' as const)
+            : d.proficiencyTier === 'Proficient'
+              ? ('Proficient' as const)
+              : ('Developing' as const),
+        description: d.insightSummary
+      })),
+      strengths: persistedResult.topStrengths.map((s, idx) => ({
+        id: `str-${idx}`,
+        title: s,
+        context: 'Observed from deterministic dimension accuracy.'
+      })),
+      areasForImprovement: persistedResult.growthAreas.map((g, idx) => ({
+        id: `imp-${idx}`,
+        title: g,
+        action: 'Focus practice sessions in this cognitive dimension.'
+      })),
+      recommendations: persistedResult.recommendedFocus.map((r, idx) => ({
+        id: `rec-${idx}`,
+        activity: r,
+        focusArea: 'Cognitive Skill Building',
+        description: r,
+        difficulty: 'Intermediate' as const
+      }))
+    }
+    : resultsData || null;
+
+  if (!activeResultsData) {
+    return (
+      <div className="max-w-3xl mx-auto py-12 px-4">
+        <div className="rounded-3xl border border-violet-200 bg-white p-8 text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-violet-100 text-violet-700 flex items-center justify-center mx-auto">
+            <Trophy className="w-6 h-6" />
+          </div>
+          <h2 className="text-xl font-extrabold text-indigo-950">
+            No Completed Assessment Results Yet
+          </h2>
+          <p className="text-sm text-slate-600 max-w-md mx-auto">
+            Complete the Genius Cognitive &amp; Aptitude Diagnostic to unlock your verified dimension scores and 12-page diagnostic report.
+          </p>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={onRetakeTest}
+              className="px-5 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Start Genius Test</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const candidateName =
     user?.fullName ||
@@ -217,7 +249,7 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
                 </span>
               ) : (
                 <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
-                  Verified Deterministic Score
+                  Verified Assessment Score
                 </span>
               )}
             </div>
@@ -249,7 +281,7 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
                 className="px-5 py-2.5 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-md shadow-violet-200 cursor-pointer transition-all"
               >
                 <FileText className="w-4 h-4" />
-                <span>View / Download 65-Page Report (PDF)</span>
+                <span>View / Download 12-Page Report (PDF)</span>
               </button>
               <button
                 type="button"
@@ -330,7 +362,7 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
               Assessment Performance Summary
             </h3>
             <p className="text-xs text-slate-500">
-              Item completion and deterministic accuracy breakdown
+              Item completion and objective accuracy breakdown
             </p>
           </div>
           <span className="text-xs font-semibold text-violet-700 bg-violet-50 px-3 py-1 rounded-full border border-violet-100">
@@ -410,7 +442,7 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
             Cognitive Dimension Breakdown
           </h3>
           <p className="text-xs text-slate-500">
-            Deterministic percentage accuracy across evaluated cognitive domains
+            Percentage accuracy across evaluated cognitive domains
           </p>
         </div>
 
@@ -565,11 +597,10 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
                   key={f}
                   type="button"
                   onClick={() => setQaFilter(f)}
-                  className={`px-2.5 py-1 rounded-lg font-semibold capitalize ${
-                    qaFilter === f
-                      ? 'bg-violet-700 text-white'
-                      : 'bg-slate-100 text-slate-600'
-                  }`}
+                  className={`px-2.5 py-1 rounded-lg font-semibold capitalize ${qaFilter === f
+                    ? 'bg-violet-700 text-white'
+                    : 'bg-slate-100 text-slate-600'
+                    }`}
                 >
                   {f}
                 </button>
@@ -585,9 +616,8 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
                 <div className="flex items-center justify-between">
                   <span className="font-mono font-bold text-violet-700">{item.questionCode}</span>
                   <span
-                    className={`font-bold ${
-                      item.isCorrect ? 'text-emerald-700' : 'text-rose-700'
-                    }`}
+                    className={`font-bold ${item.isCorrect ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
                   >
                     {item.isCorrect ? 'Correct' : item.selectedOptionId ? 'Incorrect' : 'Unanswered'}
                   </span>
@@ -604,7 +634,7 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
         </div>
       )}
 
-      {/* 65-PAGE DIAGNOSTIC REPORT MODAL */}
+      {/* 12-PAGE DIAGNOSTIC REPORT MODAL */}
       {reportModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl border border-violet-200 shadow-2xl w-full max-w-2xl p-6 sm:p-7 space-y-5">
@@ -614,7 +644,7 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
                   Universal Diagnostic Dossier
                 </span>
                 <h3 className="text-xl font-extrabold text-indigo-950">
-                  65-Page GeniusPie Diagnostic Report
+                  12-Page GeniusPie Diagnostic Report
                 </h3>
               </div>
               <button
@@ -631,7 +661,7 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
               <div className="py-12 flex flex-col items-center justify-center gap-3 text-slate-500">
                 <Loader2 className="w-6 h-6 animate-spin text-violet-700" />
                 <p className="text-xs font-semibold">
-                  Compiling your 65-page diagnostic dossier...
+                  Compiling your 12-page diagnostic dossier...
                 </p>
               </div>
             ) : reportError ? (

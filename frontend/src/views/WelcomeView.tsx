@@ -148,7 +148,7 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
               </div>
               <div className="flex items-center space-x-2">
                 <Award className="w-4 h-4 text-cyan-400 shrink-0" />
-                <span>Deterministic Scoring Engine</span>
+                <span>Personalized Scoring Engine</span>
               </div>
             </div>
           </div>
