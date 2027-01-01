@@ -1,6 +1,6 @@
 import {
   LayoutDashboard,
-  Sparkles,
+  Brain,
   FileText,
   GraduationCap,
   Landmark,
@@ -31,7 +31,7 @@ export const NAVIGATION_ITEMS: NavItemConfig[] = [
     id: 'genius-test',
     label: 'Genius Test',
     description: 'Cognitive & aptitude assessment runner',
-    icon: Sparkles,
+    icon: Brain,
     badge: 'Core',
     category: 'genius-test'
   },
@@ -109,8 +109,8 @@ export const NAVIGATION_ITEMS: NavItemConfig[] = [
   {
     id: 'counselling-ai',
     label: 'AI Counselling',
-    description: 'Instant 5-step intake & AI analytics report',
-    icon: Sparkles,
+    description: 'Instant 5-step intake & analytics report',
+    icon: Bot,
     badge: 'Instant',
     category: 'counselling'
   },

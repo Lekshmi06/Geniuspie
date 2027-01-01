@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, Mail, ArrowRight, Sparkles, Star } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, ArrowRight } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { GeniusPieLogo } from '../../components/auth/GeniusPieLogo';
 
@@ -40,15 +40,12 @@ export const LoginView: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Split Card */}
+      {/* Main Centered Login Card */}
       <main className="flex-1 flex items-center justify-center px-4 py-6">
-        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-          {/* Left Form Card */}
-          <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200/80 shadow-xl shadow-slate-200/50 p-7 sm:p-8">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet-50 border border-violet-100 text-[10px] font-bold tracking-wider uppercase text-violet-700 mb-4">
-              <Sparkles className="w-3 h-3" />
-              AI-Powered Aptitude Intelligence
-            </div>
+        <div className="w-full max-w-md mx-auto bg-white rounded-3xl border border-slate-200/80 shadow-xl shadow-slate-200/50 p-7 sm:p-8">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet-50 border border-violet-100 text-[10px] font-bold tracking-wider uppercase text-violet-700 mb-4">
+            Aptitude &amp; Career Platform
+          </div>
 
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">
               Welcome back to Genius Pie
@@ -170,75 +167,6 @@ export const LoginView: React.FC = () => {
                 Sign up for free
               </button>
             </p>
-          </div>
-
-          {/* Right Artwork & Stats Panel */}
-          <div className="lg:col-span-7 hidden lg:block">
-            <div className="rounded-3xl bg-gradient-to-br from-indigo-950 via-violet-900 to-indigo-900 p-6 shadow-2xl shadow-indigo-200/60 text-white relative overflow-hidden">
-              <div className="flex items-center justify-between mb-4">
-                <span className="px-3 py-1 rounded-full bg-white/10 backdrop-blur text-[11px] font-semibold border border-white/15">
-                  AI Aptitude Mapping
-                </span>
-                <span className="px-3 py-1 rounded-full bg-white/10 backdrop-blur text-[11px] font-semibold border border-white/15">
-                  Career Roadmaps
-                </span>
-              </div>
-
-              {/* Stylized Isometric Skill Graph Visual */}
-              <div className="my-4 rounded-2xl bg-gradient-to-br from-violet-800/60 to-indigo-950/80 border border-white/10 p-6 relative min-h-[260px] flex flex-col justify-between">
-                <div className="grid grid-cols-3 gap-4 items-center">
-                  <div className="rounded-2xl bg-white/10 p-4 border border-white/15">
-                    <div className="w-8 h-8 rounded-lg bg-cyan-400/20 text-cyan-300 flex items-center justify-center font-bold text-xs mb-2">
-                      IQ
-                    </div>
-                    <p className="text-xs font-semibold text-white">Logical Reasoning</p>
-                    <p className="text-[11px] text-indigo-200 mt-0.5">Adaptive Blueprint</p>
-                  </div>
-                  <div className="rounded-2xl bg-gradient-to-br from-violet-500/40 to-indigo-500/40 p-5 border border-violet-300/30 text-center shadow-lg">
-                    <div className="text-2xl font-black text-white">GP</div>
-                    <p className="text-[11px] font-semibold text-violet-100 mt-1">
-                      Unified Education OS
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-white/10 p-4 border border-white/15">
-                    <div className="w-8 h-8 rounded-lg bg-amber-400/20 text-amber-300 flex items-center justify-center font-bold text-xs mb-2">
-                      KG
-                    </div>
-                    <p className="text-xs font-semibold text-white">Scholarship Graph</p>
-                    <p className="text-[11px] text-indigo-200 mt-0.5">Verified Deadlines</p>
-                  </div>
-                </div>
-
-                <div className="mt-5 flex items-center justify-between rounded-xl bg-slate-950/60 border border-white/10 px-4 py-3">
-                  <div>
-                    <p className="text-sm font-bold text-white">250,000+ Active Learners</p>
-                    <p className="text-[11px] text-indigo-200">
-                      Discovering potential through tailored AI guidance
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1 text-amber-400 text-xs font-bold">
-                    <Star className="w-3.5 h-3.5 fill-amber-400" />
-                    <span>4.9/5</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3 mt-4">
-                <div className="rounded-2xl bg-white text-slate-900 p-4 text-center">
-                  <div className="text-xl font-extrabold text-violet-700">98%</div>
-                  <div className="text-[11px] font-medium text-slate-500 mt-0.5">Skill Accuracy</div>
-                </div>
-                <div className="rounded-2xl bg-white text-slate-900 p-4 text-center">
-                  <div className="text-xl font-extrabold text-violet-700">3.2x</div>
-                  <div className="text-[11px] font-medium text-slate-500 mt-0.5">Faster Mastery</div>
-                </div>
-                <div className="rounded-2xl bg-white text-slate-900 p-4 text-center">
-                  <div className="text-xl font-extrabold text-violet-700">140+</div>
-                  <div className="text-[11px] font-medium text-slate-500 mt-0.5">Institutions</div>
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
       </main>
 

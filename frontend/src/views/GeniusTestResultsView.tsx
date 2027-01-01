@@ -19,7 +19,6 @@ import {
   Printer,
   RotateCcw,
   ShieldCheck,
-  Sparkles,
   Target,
   TrendingUp,
   Trophy,
@@ -478,7 +477,7 @@ export const GeniusTestResultsView: React.FC<GeniusTestResultsViewProps> = ({
         <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
-              <Sparkles className="w-4 h-4" />
+              <Award className="w-4 h-4" />
             </div>
             <h3 className="text-base font-extrabold text-indigo-950">Top Strengths</h3>
           </div>

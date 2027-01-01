@@ -10,7 +10,6 @@ import {
   FileText,
   Loader2,
   Printer,
-  Sparkles,
   X
 } from 'lucide-react';
 import {
@@ -109,7 +108,7 @@ export const MyReportsView: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet-100 text-violet-800 text-[11px] font-bold uppercase tracking-wide">
-              <Sparkles className="w-3.5 h-3.5" />
+              <FileText className="w-3.5 h-3.5" />
               Past Tests &amp; Results
             </span>
             <h2 className="text-2xl font-extrabold text-indigo-950 tracking-tight">

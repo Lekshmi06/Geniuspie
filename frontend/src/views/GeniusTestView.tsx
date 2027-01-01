@@ -5,7 +5,6 @@ import {
   fetchLatestAssessmentResult
 } from '../api/unified-os.api';
 import {
-  Sparkles,
   Brain,
   Compass,
   Clock,
@@ -292,7 +291,7 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               <Button
                 variant="primary"
                 size="lg"
-                leftIcon={loadingQuestions ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                leftIcon={loadingQuestions ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
                 onClick={handleStartTest}
                 disabled={loadingQuestions}
                 className="!bg-violet-700 hover:!bg-violet-800 !text-white shadow-md shadow-violet-200"

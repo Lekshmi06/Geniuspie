@@ -94,7 +94,7 @@ export const ProfileSetupView: React.FC<ProfileSetupViewProps> = ({
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to Welcome</span>
             </button>
-            <span className="font-mono text-purple-400 font-semibold">Step 1 of 2: Learner Calibration</span>
+            <span className="font-mono text-purple-400 font-semibold">Step 1 of 2: Profile Setup</span>
           </div>
 
           {/* Form Card */}
@@ -103,7 +103,7 @@ export const ProfileSetupView: React.FC<ProfileSetupViewProps> = ({
               <CardHeader className="space-y-2 pb-4 border-b border-slate-800/80">
                 <div className="flex items-center space-x-2">
                   <Badge variant="primary" size="sm">
-                    Profile Calibration
+                    Profile Setup
                   </Badge>
                   <span className="text-xs text-slate-400">Prototype Setup</span>
                 </div>
@@ -189,7 +189,7 @@ export const ProfileSetupView: React.FC<ProfileSetupViewProps> = ({
                   </Select>
                   <span className="text-[11px] text-slate-500 flex items-center space-x-1">
                     <GraduationCap className="w-3 h-3 text-slate-400" />
-                    <span>Determines academic stream calibration and exam roadmap timelines.</span>
+                    <span>Determines academic stream matching and exam roadmap timelines.</span>
                   </span>
                 </div>
               </CardContent>

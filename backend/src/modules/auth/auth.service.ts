@@ -346,13 +346,6 @@ export async function saveOnboardingProfile(userId: string, rawBody: unknown) {
   const existing = await StudentProfile.findOne({ userId });
   const age = computeAgeFromDob(account.dateOfBirth) ?? existing?.age;
 
-  const targetCountries =
-    input.targetCountries && input.targetCountries.length > 0
-      ? input.targetCountries
-      : input.learningGoals.includes('Study Abroad')
-        ? ['Germany', 'Japan', 'Canada', 'India']
-        : ['India'];
-
   const profileResult = await upsertStudentProfile(userId, {
     userId,
     fullName: account.fullName,
@@ -360,11 +353,15 @@ export async function saveOnboardingProfile(userId: string, rawBody: unknown) {
     educationLevel: levels.educationLevel,
     targetLevel: levels.targetLevel,
     stream: input.degreeOrFocus,
-    academicPercentage: input.academicPercentage ?? existing?.academicPercentage ?? 82,
-    familyIncome: input.familyIncome ?? existing?.familyIncome,
+    ...(input.academicPercentage !== undefined
+      ? { academicPercentage: input.academicPercentage }
+      : existing?.academicPercentage !== undefined
+        ? { academicPercentage: existing.academicPercentage }
+        : {}),
+    ...(existing?.familyIncome !== undefined ? { familyIncome: existing.familyIncome } : {}),
     nationality: existing?.nationality || 'India',
-    state: input.state ?? existing?.state ?? 'Kerala',
-    targetCountries,
+    ...(existing?.state ? { state: existing.state } : {}),
+    targetCountries: existing?.targetCountries ?? [],
     uploadedDocuments: existing?.uploadedDocuments ?? [],
     parentalConsentVerified: existing?.parentalConsentVerified ?? false,
     persona: input.persona,

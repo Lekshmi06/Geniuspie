@@ -9,7 +9,6 @@ import {
   Search,
   ExternalLink,
   BookmarkPlus,
-  Sparkles,
   RotateCcw,
   Eye,
   Bot,
@@ -540,7 +539,7 @@ export const CareerScholarshipsView: React.FC<CareerScholarshipsViewProps> = ({
             </h2>
             {aiMode === 'gemini' && (
               <span className="px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-800 text-xs font-bold inline-flex items-center gap-1">
-                <Sparkles className="w-3 h-3" />
+                <Bot className="w-3 h-3" />
                 Live Gemini Active
               </span>
             )}
@@ -566,7 +565,7 @@ export const CareerScholarshipsView: React.FC<CareerScholarshipsViewProps> = ({
             disabled={loading}
             className="px-4 py-2 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <Search className="w-3.5 h-3.5" />
             <span>{loading ? 'Searching...' : 'Search Live'}</span>
           </button>
         </form>

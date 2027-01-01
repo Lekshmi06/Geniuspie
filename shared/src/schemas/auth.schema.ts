@@ -125,10 +125,7 @@ export const onboardingProfileSchema = z.object({
     .max(60),
   learningGoals: z.array(z.string().trim().min(1)).default([]),
   preferredLanguage: z.string().trim().min(2).max(60).default('English (US)'),
-  targetCountries: z.array(z.string().trim().min(1)).optional(),
-  state: z.string().trim().optional(),
-  academicPercentage: z.number().min(0).max(100).optional(),
-  familyIncome: z.number().min(0).optional()
+  academicPercentage: z.number().min(0).max(100).optional()
 });
 
 export type OnboardingProfileInput = z.infer<typeof onboardingProfileSchema>;

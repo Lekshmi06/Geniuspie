@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Sparkles,
   Compass,
   Brain,
   GraduationCap,
@@ -97,7 +96,7 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
           <div className="relative z-10 max-w-3xl space-y-6">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="primary" size="md">
-                <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+                <Compass className="w-3.5 h-3.5 mr-1.5" />
                 Next-Gen Aptitude Platform
               </Badge>
               <span className="text-xs text-slate-400">Personalized Educational Diagnostics</span>
@@ -193,7 +192,7 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({
         {/* Prototype Clarification Banner */}
         <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/60 border border-slate-800 flex items-start space-x-3.5 text-xs text-slate-400">
           <div className="p-1 rounded-md bg-purple-500/20 text-purple-300 shrink-0 mt-0.5">
-            <Sparkles className="w-4 h-4" />
+            <Award className="w-4 h-4" />
           </div>
           <div className="space-y-1">
             <span className="font-semibold text-slate-200 block">

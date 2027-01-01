@@ -15,7 +15,6 @@ import {
   Loader2,
   Play,
   RotateCcw,
-  Sparkles,
   X,
   XCircle
 } from 'lucide-react';
@@ -301,7 +300,7 @@ export const LearnPracticeView: React.FC<LearnPracticeViewProps> = ({
 
                   {course.isRecommended && (
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                      <Award className="w-3.5 h-3.5 text-amber-600" />
                       <span>{course.recommendationReason || 'Recommended for your profile'}</span>
                     </div>
                   )}

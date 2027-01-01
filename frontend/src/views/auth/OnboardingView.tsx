@@ -2,11 +2,12 @@ import React, { useMemo, useState } from 'react';
 import type { OnboardingPersona } from '@geniuspie/shared';
 import {
   ArrowLeft,
+  ArrowRight,
   Briefcase,
   Check,
   GraduationCap,
   School,
-  Sparkles,
+  SlidersHorizontal,
   Users,
   Zap
 } from 'lucide-react';
@@ -203,25 +204,24 @@ export const OnboardingView: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet-50 border border-violet-100 text-[10px] font-bold uppercase tracking-wider text-violet-700 mb-2">
-              <Sparkles className="w-3 h-3" />
-              Adaptive AI Engine Personalization
+              Personalized Profile Setup
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
               Tell us a bit about yourself
             </h1>
             <p className="mt-1 text-xs sm:text-sm text-slate-500 max-w-xl">
-              We customize your AI aptitude engine, assessment pathways, and real-time opportunity alerts based on where you are today.
+              We customize your aptitude assessments, learning pathways, and real-time opportunity alerts based on where you are today.
             </p>
           </div>
           <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex items-center gap-3 shadow-sm shrink-0">
             <div className="w-8 h-8 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center">
-              <Sparkles className="w-4 h-4" />
+              <SlidersHorizontal className="w-4 h-4" />
             </div>
             <div>
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Neural Calibration
+                Profile Status
               </div>
-              <div className="text-xs font-bold text-slate-800">Active profile fine-tuning</div>
+              <div className="text-xs font-bold text-slate-800">Updating your dashboard</div>
             </div>
           </div>
         </div>
@@ -430,15 +430,15 @@ export const OnboardingView: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Engine Diagnostics */}
+          {/* Right Profile Summary */}
           <div className="lg:col-span-4 space-y-4">
             <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm p-6">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Engine Diagnostics
+                Profile Summary
               </div>
-              <h3 className="text-base font-bold text-slate-900 mt-0.5">Tailoring Your Engine</h3>
+              <h3 className="text-base font-bold text-slate-900 mt-0.5">Tailoring Your Dashboard</h3>
               <p className="text-xs text-slate-500 mt-1">
-                Real-time calibration of scholarship &amp; assessment modules tailored to your setup.
+                Real-time setup of scholarship &amp; assessment modules tailored to your profile.
               </p>
 
               <div className="my-5 flex justify-center">
@@ -492,7 +492,7 @@ export const OnboardingView: React.FC = () => {
 
             <div className="rounded-3xl bg-gradient-to-br from-violet-600 to-indigo-600 p-5 text-white shadow-lg shadow-violet-200">
               <div className="text-[10px] font-bold uppercase tracking-wider text-violet-200">
-                Genius Pie AI Guarantee
+                Personalized For You
               </div>
               <div className="text-lg font-extrabold mt-1">10× Targeted Practice</div>
               <p className="text-xs text-violet-100 mt-1 leading-relaxed">
@@ -522,7 +522,7 @@ export const OnboardingView: React.FC = () => {
                 className="px-6 py-3 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white font-semibold text-sm shadow-lg shadow-violet-200 inline-flex items-center gap-2 disabled:opacity-60 transition-all"
               >
                 {loading ? 'Saving Profile...' : 'Save & Launch Genius Pie Dashboard'}
-                <Sparkles className="w-4 h-4" />
+                <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           </div>

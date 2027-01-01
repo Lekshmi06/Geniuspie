@@ -8,7 +8,6 @@ import {
   GraduationCap,
   MapPin,
   Search,
-  Sparkles,
   X
 } from 'lucide-react';
 import { addToTracker, fetchAdmissionsPrograms } from '../api/unified-os.api';
@@ -444,7 +443,7 @@ export const AdmissionsPortalView: React.FC<AdmissionsPortalViewProps> = ({
             type="submit"
             className="px-4 py-2.5 rounded-xl bg-[#0D47A1] hover:bg-blue-900 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <Search className="w-3.5 h-3.5" />
             <span>Search Live</span>
           </button>
         </form>
@@ -777,7 +776,7 @@ export const AdmissionsPortalView: React.FC<AdmissionsPortalViewProps> = ({
                   onClick={() => loadPortalPrograms(true)}
                   className="px-4 py-2 rounded-xl bg-violet-700 hover:bg-violet-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <Search className="w-3.5 h-3.5" />
                   <span>Search Live with AI</span>
                 </button>
                 <button
@@ -936,7 +935,7 @@ export const AdmissionsPortalView: React.FC<AdmissionsPortalViewProps> = ({
         <div className="sticky bottom-4 z-30 bg-white rounded-2xl border border-blue-200 shadow-lg p-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-extrabold text-slate-900 inline-flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-[#0D47A1]" />
+              <GitCompare className="w-4 h-4 text-[#0D47A1]" />
               {comparedItems.length} {scope === 'DOMESTIC' ? 'colleges' : 'universities'} selected
             </span>
             {comparedItems.map((c) => (

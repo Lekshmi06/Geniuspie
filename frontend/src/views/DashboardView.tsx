@@ -6,7 +6,6 @@ import type {
 } from '@geniuspie/shared';
 import {
   GraduationCap,
-  Sparkles,
   Bot,
   FileUp,
   AlertCircle,
@@ -149,8 +148,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
             <span className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-white/15 text-indigo-100 text-xs font-semibold backdrop-blur-xs">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>AI Match Engine Active</span>
+              <Bot className="w-3.5 h-3.5" />
+              <span>Profile Match Engine Active</span>
             </span>
             <h2 className="text-2xl lg:text-3xl font-extrabold tracking-tight">
               {loading

@@ -13,7 +13,6 @@ import {
   XCircle,
   ExternalLink,
   BookmarkPlus,
-  Sparkles,
   Landmark,
   Mic,
   Square,
@@ -802,14 +801,14 @@ export const AiCounselorView: React.FC<AiCounselorViewProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             {geniusSummary && (
               <span className="px-2.5 py-1 rounded-full bg-green-50 border border-green-200 text-green-700 text-[11px] font-bold flex items-center gap-1">
-                <Sparkles className="w-3 h-3" />
+                <CheckCircle2 className="w-3 h-3" />
                 Genius Test Linked •{' '}
                 {geniusSummary.topStrengths[0] || `${geniusSummary.overallPercentage}% (${geniusSummary.overallTier})`}
               </span>
             )}
             {extractedChips.educationLevel && (
               <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-semibold flex items-center gap-1">
-                <Sparkles className="w-3 h-3" />
+                <CheckCircle2 className="w-3 h-3" />
                 {extractedChips.educationLevel}
                 {extractedChips.stream ? ` • ${extractedChips.stream}` : ''}
               </span>

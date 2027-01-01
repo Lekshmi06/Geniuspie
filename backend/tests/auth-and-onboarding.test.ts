@@ -120,6 +120,10 @@ async function runAuthAndOnboardingTests(): Promise<void> {
       assert.strictEqual(body.data.user.persona, 'college_student');
       assert.strictEqual(body.data.profile.educationLevel, 'UG');
       assert.strictEqual(body.data.profile.targetLevel, 'PG');
+      assert.strictEqual(body.data.profile.state, undefined);
+      assert.strictEqual(body.data.profile.familyIncome, undefined);
+      assert.strictEqual(body.data.profile.academicPercentage, 88);
+      assert.deepStrictEqual(body.data.profile.targetCountries, []);
       assert.strictEqual(body.data.profile.stream, 'B.Tech Computer Science');
     });
 

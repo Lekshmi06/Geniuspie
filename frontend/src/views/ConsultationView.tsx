@@ -21,7 +21,6 @@ import {
   Phone,
   Printer,
   Send,
-  Sparkles,
   Square,
   Video
 } from 'lucide-react';
@@ -542,7 +541,7 @@ export const ConsultationView: React.FC<ConsultationViewProps> = ({
             {aiMessages.length === 0 ? (
               <div className="py-8 text-center space-y-4 max-w-lg mx-auto">
                 <div className="w-12 h-12 rounded-2xl bg-violet-100 text-violet-700 flex items-center justify-center mx-auto">
-                  <Sparkles className="w-6 h-6" />
+                  <Bot className="w-6 h-6" />
                 </div>
                 <div className="space-y-1">
                   <h3 className="text-base font-extrabold text-indigo-950">

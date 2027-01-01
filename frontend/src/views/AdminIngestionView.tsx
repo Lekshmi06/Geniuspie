@@ -14,7 +14,6 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   Square,
   Trash2,
   XCircle
@@ -335,7 +334,7 @@ export const AdminIngestionView: React.FC = () => {
         {lastSummary && (
           <div className="rounded-2xl bg-violet-50/60 border border-violet-100 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2 text-indigo-950 font-semibold">
-              <Sparkles className="w-4 h-4 text-violet-700" />
+              <CheckCircle2 className="w-4 h-4 text-violet-700" />
               <span>
                 Last Sync ({lastSummary.triggeredBy}): {lastSummary.sourcesScanned} sources scanned,{' '}
                 {lastSummary.newStagingItems} staged, {lastSummary.expiredOpportunitiesClosed} expired closed,{' '}
