@@ -55,7 +55,8 @@ export function hashOtp(otp: string): string {
 }
 
 export function generateSixDigitOtp(): string {
-  return String(crypto.randomInt(100000, 999999));
+  // Temporary fixed OTP for staging/testing signups until email/SMS provider is wired
+  return '123456';
 }
 
 export function signJwt(
