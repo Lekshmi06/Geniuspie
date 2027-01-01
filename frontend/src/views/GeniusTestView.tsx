@@ -1,8 +1,11 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   startCandidateSession,
+  fetchActiveAttempt,
+  saveAttemptAnswersApi,
   submitAttemptApi,
-  fetchLatestAssessmentResult
+  fetchLatestAssessmentResult,
+  ApiClientError
 } from '../api/unified-os.api';
 import {
   Brain,
@@ -20,7 +23,9 @@ import {
   AlertTriangle,
   FileQuestion,
   CheckCheck,
-  RefreshCw
+  RefreshCw,
+  WifiOff,
+  PlayCircle
 } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
@@ -29,11 +34,15 @@ import { UserProfile } from '../types/journey';
 import { NavItemKey } from '../types/navigation';
 import type {
   AssessmentResultDTO,
+  AttemptAnswerItem,
+  AttemptTimingState,
   CandidateQuestionDTO,
+  ResumeAttemptDTO,
   TestReviewSummary
 } from '@geniuspie/shared';
 import { GeniusTestResultsView } from './GeniusTestResultsView';
 import { PreTestWizard } from '../components/assessment/PreTestWizard';
+import { useAuth } from '../context/AuthContext';
 
 interface GeniusTestViewProps {
   apiUrl?: string;
@@ -42,11 +51,67 @@ interface GeniusTestViewProps {
   onNavigateView?: (view: NavItemKey) => void;
 }
 
+type SaveStatus = 'idle' | 'saving' | 'saved' | 'offline' | 'error';
+
+interface ScopedAttemptDraft {
+  answers: Record<string, string>;
+  timeSpentMsByQuestion: Record<string, number>;
+  lastVisitedIndex: number;
+  updatedAt: string;
+}
+
+function getScopedDraftKey(userId: string | undefined, attemptId: string): string {
+  return `geniuspie_attempt_draft:${userId || 'guest'}:${attemptId}`;
+}
+
+function readScopedDraft(userId: string | undefined, attemptId: string): ScopedAttemptDraft | null {
+  try {
+    const raw = window.localStorage.getItem(getScopedDraftKey(userId, attemptId));
+    if (!raw) return null;
+    return JSON.parse(raw) as ScopedAttemptDraft;
+  } catch {
+    return null;
+  }
+}
+
+function writeScopedDraft(
+  userId: string | undefined,
+  attemptId: string,
+  draft: ScopedAttemptDraft
+): void {
+  try {
+    window.localStorage.setItem(getScopedDraftKey(userId, attemptId), JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearScopedDraft(userId: string | undefined, attemptId: string): void {
+  try {
+    window.localStorage.removeItem(getScopedDraftKey(userId, attemptId));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function formatCountdownMs(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   userProfile,
   onCompleteDemo,
   onNavigateView
 }) => {
+  const { user: authUser } = useAuth();
+  const scopedUserId = authUser?.id || 'guest';
   // Overall test journey stage
   const [testStage, setTestStage] = useState<'intro' | 'pretest' | 'assessment' | 'completed'>(
     userProfile?.assessmentStatus === 'demo_completed' ? 'completed' : 'intro'
@@ -56,15 +121,34 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   const [selectedAgeGroup, setSelectedAgeGroup] = useState<'7-12' | '13-plus'>('13-plus');
   const [attemptId, setAttemptId] = useState<string | null>(null);
   const [persistedResult, setPersistedResult] = useState<AssessmentResultDTO | null>(null);
+  const [activeResumeAttempt, setActiveResumeAttempt] = useState<ResumeAttemptDTO | null>(null);
+  const [checkingActiveAttempt, setCheckingActiveAttempt] = useState<boolean>(false);
+  const [timingState, setTimingState] = useState<AttemptTimingState | null>(null);
+  const [remainingMs, setRemainingMs] = useState<number | null>(null);
+  const [attemptExpiredNotice, setAttemptExpiredNotice] = useState<string | null>(null);
 
   // Questions from MongoDB
   const [questions, setQuestions] = useState<CandidateQuestionDTO[]>([]);
   const [loadingQuestions, setLoadingQuestions] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Active question navigation
+  // Active question navigation & answers
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
   const [answers, setAnswers] = useState<Record<string, string>>(userProfile?.demoAnswers || {});
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
+
+  // Auto-save & active time tracking refs
+  const dirtyQuestionIdsRef = useRef<Set<string>>(new Set());
+  const latestAnswersRef = useRef<Record<string, string>>(answers);
+  const timeSpentMsRef = useRef<Record<string, number>>({});
+  const currentIndexRef = useRef<number>(0);
+  const saveSequenceRef = useRef<number>(0);
+  const latestAppliedSeqRef = useRef<number>(0);
+  const debounceTimerRef = useRef<number | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+  const isSavingRef = useRef<boolean>(false);
+  const questionActiveStartRef = useRef<number | null>(null);
+  const serverClockOffsetMsRef = useRef<number>(0);
 
   // Submit confirmation dialog
   const [showSubmitModal, setShowSubmitModal] = useState<boolean>(false);
@@ -75,6 +159,14 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   const [isQaReviewMode, setIsQaReviewMode] = useState<boolean>(false);
   const [reviewSummary, setReviewSummary] = useState<TestReviewSummary | null>(null);
 
+  useEffect(() => {
+    latestAnswersRef.current = answers;
+  }, [answers]);
+
+  useEffect(() => {
+    currentIndexRef.current = currentQuestionIndex;
+  }, [currentQuestionIndex]);
+
   // Fetch latest persisted result if returning to completed view
   useEffect(() => {
     if (testStage === 'completed' && !persistedResult) {
@@ -84,22 +176,294 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
     }
   }, [testStage, persistedResult]);
 
+  // Discover any active in-progress attempt on intro mount (without creating a duplicate attempt)
+  useEffect(() => {
+    if (testStage !== 'intro') return;
+    let cancelled = false;
+    setCheckingActiveAttempt(true);
+    fetchActiveAttempt({ assessmentType: 'genius_test_v1' })
+      .then((res) => {
+        if (!cancelled) {
+          setActiveResumeAttempt(res.activeAttempt);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setActiveResumeAttempt(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingActiveAttempt(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [testStage]);
+
+  const flushActiveQuestionTime = useCallback((questionId: string | undefined) => {
+    if (!questionId || questionActiveStartRef.current === null) return;
+    const elapsed = Math.max(0, Math.round(performance.now() - questionActiveStartRef.current));
+    if (elapsed > 0) {
+      timeSpentMsRef.current[questionId] =
+        (timeSpentMsRef.current[questionId] ?? 0) + elapsed;
+    }
+    questionActiveStartRef.current = document.hidden ? null : performance.now();
+  }, []);
+
+  // Track active interaction time (pauses when tab is hidden or window loses focus)
+  useEffect(() => {
+    if (testStage !== 'assessment') {
+      questionActiveStartRef.current = null;
+      return;
+    }
+    const activeQId = questions[currentQuestionIndex]?.id;
+    questionActiveStartRef.current = document.hidden ? null : performance.now();
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        flushActiveQuestionTime(activeQId);
+        questionActiveStartRef.current = null;
+      } else {
+        questionActiveStartRef.current = performance.now();
+      }
+    };
+    const handleBlur = () => {
+      flushActiveQuestionTime(activeQId);
+      questionActiveStartRef.current = null;
+    };
+    const handleFocus = () => {
+      if (!document.hidden && questionActiveStartRef.current === null) {
+        questionActiveStartRef.current = performance.now();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      flushActiveQuestionTime(activeQId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [testStage, currentQuestionIndex, questions, flushActiveQuestionTime]);
+
+  // Persist scoped draft locally for crash/offline recovery
+  const persistLocalDraft = useCallback(
+    (targetAttemptId: string) => {
+      writeScopedDraft(scopedUserId, targetAttemptId, {
+        answers: latestAnswersRef.current,
+        timeSpentMsByQuestion: timeSpentMsRef.current,
+        lastVisitedIndex: currentIndexRef.current,
+        updatedAt: new Date().toISOString()
+      });
+    },
+    [scopedUserId]
+  );
+
+  // Incremental auto-save with retry & out-of-order guard
+  const performAutoSave = useCallback(
+    async (retryAttempt = 0): Promise<void> => {
+      if (!attemptId || testStage !== 'assessment') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSaveStatus('offline');
+        return;
+      }
+      if (isSavingRef.current && retryAttempt === 0) return;
+
+      const dirtyIds = Array.from(dirtyQuestionIdsRef.current);
+      const currentQ = questions[currentIndexRef.current];
+      const payloadAnswers: AttemptAnswerItem[] = [];
+
+      for (const qId of dirtyIds) {
+        const selectedOptionId = latestAnswersRef.current[qId];
+        if (selectedOptionId) {
+          payloadAnswers.push({
+            questionId: qId,
+            selectedOptionId,
+            timeSpentMs: timeSpentMsRef.current[qId]
+          });
+        }
+      }
+
+      if (payloadAnswers.length === 0 && !currentQ) return;
+
+      isSavingRef.current = true;
+      setSaveStatus('saving');
+      const seq = ++saveSequenceRef.current;
+
+      try {
+        const res = await saveAttemptAnswersApi(attemptId, {
+          ...(payloadAnswers.length > 0 ? { answers: payloadAnswers } : {}),
+          ...(currentQ ? { lastVisitedQuestionId: currentQ.id } : {}),
+          lastVisitedQuestionIndex: currentIndexRef.current,
+          clientSequence: seq
+        });
+
+        for (const saved of payloadAnswers) {
+          if (latestAnswersRef.current[saved.questionId] === saved.selectedOptionId) {
+            dirtyQuestionIdsRef.current.delete(saved.questionId);
+          }
+        }
+        if (seq >= latestAppliedSeqRef.current) {
+          latestAppliedSeqRef.current = seq;
+          setTimingState(res.timing);
+          setSaveStatus(dirtyQuestionIdsRef.current.size > 0 ? 'saving' : 'saved');
+        }
+        persistLocalDraft(attemptId);
+      } catch (err) {
+        if (err instanceof ApiClientError && err.code === 'ATTEMPT_EXPIRED') {
+          setAttemptExpiredNotice(err.message);
+          setSaveStatus('error');
+          return;
+        }
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setSaveStatus('offline');
+        } else if (retryAttempt < 2) {
+          const delay = 1000 * Math.pow(2, retryAttempt);
+          retryTimerRef.current = window.setTimeout(() => {
+            performAutoSave(retryAttempt + 1).catch(() => {});
+          }, delay);
+        } else {
+          setSaveStatus('error');
+        }
+      } finally {
+        isSavingRef.current = false;
+      }
+    },
+    [attemptId, testStage, questions, persistLocalDraft]
+  );
+
+  const scheduleAutoSave = useCallback(
+    (delayMs = 400) => {
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        performAutoSave(0).catch(() => {});
+      }, delayMs);
+    },
+    [performAutoSave]
+  );
+
+  // Retry pending saves automatically when returning online
+  useEffect(() => {
+    const handleOnline = () => {
+      if (testStage === 'assessment' && dirtyQuestionIdsRef.current.size > 0) {
+        performAutoSave(0).catch(() => {});
+      }
+    };
+    const handleOffline = () => {
+      if (testStage === 'assessment') setSaveStatus('offline');
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [testStage, performAutoSave]);
+
+  // Countdown tick for timed assessments (server-authoritative expiresAt)
+  useEffect(() => {
+    if (testStage !== 'assessment' || timingState?.mode !== 'assessment_timed' || !timingState.expiresAt) {
+      setRemainingMs(null);
+      return;
+    }
+    const serverTime = new Date(timingState.serverNow).getTime();
+    serverClockOffsetMsRef.current = serverTime - Date.now();
+    const expiresAtMs = new Date(timingState.expiresAt).getTime();
+
+    const updateTick = () => {
+      const approxServerNow = Date.now() + serverClockOffsetMsRef.current;
+      const rem = Math.max(0, expiresAtMs - approxServerNow);
+      setRemainingMs(rem);
+    };
+    updateTick();
+    const interval = window.setInterval(updateTick, 1000);
+    return () => window.clearInterval(interval);
+  }, [testStage, timingState]);
+
+  const hydrateFromSession = useCallback(
+    (data: {
+      attemptId: string;
+      ageGroup: '7-12' | '13-plus';
+      questions: CandidateQuestionDTO[];
+      answers?: AttemptAnswerItem[];
+      lastVisitedQuestionIndex?: number;
+      timing?: AttemptTimingState;
+    }) => {
+      setAttemptId(data.attemptId);
+      setSelectedAgeGroup(data.ageGroup);
+      setQuestions(data.questions);
+      setAttemptExpiredNotice(null);
+
+      const serverAnswers: Record<string, string> = {};
+      const serverTimeSpent: Record<string, number> = {};
+      for (const ans of data.answers || []) {
+        if (ans.selectedOptionId) {
+          serverAnswers[ans.questionId] = ans.selectedOptionId;
+        }
+        if (typeof ans.timeSpentMs === 'number') {
+          serverTimeSpent[ans.questionId] = ans.timeSpentMs;
+        }
+      }
+
+      // Merge any unsaved scoped local draft for this attempt
+      const localDraft = readScopedDraft(scopedUserId, data.attemptId);
+      const mergedAnswers = { ...serverAnswers, ...(localDraft?.answers || {}) };
+      const mergedTime = { ...serverTimeSpent, ...(localDraft?.timeSpentMsByQuestion || {}) };
+
+      // Mark locally-diverged answers dirty so they sync immediately
+      dirtyQuestionIdsRef.current = new Set(
+        Object.keys(mergedAnswers).filter((qId) => mergedAnswers[qId] !== serverAnswers[qId])
+      );
+
+      latestAnswersRef.current = mergedAnswers;
+      timeSpentMsRef.current = mergedTime;
+      setAnswers(mergedAnswers);
+
+      const targetIndex =
+        localDraft?.lastVisitedIndex ??
+        data.lastVisitedQuestionIndex ??
+        0;
+      const boundedIdx = Math.max(0, Math.min(targetIndex, Math.max(0, data.questions.length - 1)));
+      setCurrentQuestionIndex(boundedIdx);
+      currentIndexRef.current = boundedIdx;
+
+      if (data.timing) {
+        setTimingState(data.timing);
+      }
+      setSaveStatus(Object.keys(mergedAnswers).length > 0 ? 'saved' : 'idle');
+    },
+    [scopedUserId]
+  );
+
+  const handleResumeActiveAttempt = () => {
+    if (!activeResumeAttempt) return;
+    hydrateFromSession(activeResumeAttempt);
+    setTestStage('assessment');
+  };
+
   // Fetch questions from MongoDB candidate session API (creates TestAttempt under JWT userId)
   const loadDraftQuestions = useCallback(
-    async (ageGroupOverride?: '7-12' | '13-plus'): Promise<CandidateQuestionDTO[] | null> => {
+    async (
+      ageGroupOverride?: '7-12' | '13-plus',
+      options?: { startNew?: boolean; clientRequestId?: string }
+    ): Promise<CandidateQuestionDTO[] | null> => {
       const targetGroup = ageGroupOverride ?? selectedAgeGroup;
       setLoadingQuestions(true);
       setLoadError(null);
       try {
         const data = await startCandidateSession({
           ageGroup: targetGroup,
-          limit: 30
+          limit: 30,
+          startNew: options?.startNew,
+          clientRequestId: options?.clientRequestId
         });
         if (!Array.isArray(data.questions) || data.questions.length === 0) {
           throw new Error('No eligible approved questions found for this assessment.');
         }
-        setAttemptId(data.attemptId);
-        setQuestions(data.questions);
+        hydrateFromSession(data);
         return data.questions;
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : 'Failed to load assessment questions.';
@@ -109,15 +473,8 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
         setLoadingQuestions(false);
       }
     },
-    [selectedAgeGroup]
+    [selectedAgeGroup, hydrateFromSession]
   );
-
-  // Pre-load questions when component mounts or user enters intro
-  useEffect(() => {
-    if (questions.length === 0 && !loadingQuestions && !loadError) {
-      loadDraftQuestions().catch(() => {});
-    }
-  }, [questions.length, loadingQuestions, loadError, loadDraftQuestions]);
 
   const totalQuestions = questions.length;
   const currentQuestion = questions[currentQuestionIndex] as CandidateQuestionDTO | undefined;
@@ -132,13 +489,21 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   const unansweredCount = totalQuestions - attemptedCount;
   const progressPercent = totalQuestions > 0 ? Math.round(((attemptedCount) / totalQuestions) * 100) : 0;
 
-  // Option selection handler - allows modifying answer at any time
+  // Option selection handler - allows modifying answer at any time + triggers auto-save
   const handleSelectOption = (optionId: string) => {
     if (!currentQuestion) return;
-    setAnswers((prev) => ({
-      ...prev,
+    flushActiveQuestionTime(currentQuestion.id);
+    const next = {
+      ...latestAnswersRef.current,
       [currentQuestion.id]: optionId
-    }));
+    };
+    latestAnswersRef.current = next;
+    setAnswers(next);
+    dirtyQuestionIdsRef.current.add(currentQuestion.id);
+    if (attemptId) {
+      persistLocalDraft(attemptId);
+      scheduleAutoSave(400);
+    }
   };
 
   // Start pre-test 5-step registration wizard from intro screen
@@ -149,9 +514,12 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   // Launch live questions after completing 5-step pre-test intake
   const handleLaunchFromWizard = async (ageGroup: '7-12' | '13-plus') => {
     setSelectedAgeGroup(ageGroup);
-    const loaded = await loadDraftQuestions(ageGroup);
+    const clientRequestId = `launch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const loaded = await loadDraftQuestions(ageGroup, {
+      startNew: true,
+      clientRequestId
+    });
     if (loaded && loaded.length > 0) {
-      setCurrentQuestionIndex(0);
       setTestStage('assessment');
     } else {
       throw new Error('No eligible approved questions found for this assessment.');
@@ -169,8 +537,15 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
 
   // Navigation handlers
   const handleNext = () => {
+    flushActiveQuestionTime(currentQuestion?.id);
     if (currentQuestionIndex < totalQuestions - 1) {
-      setCurrentQuestionIndex((prev) => prev + 1);
+      const nextIdx = currentQuestionIndex + 1;
+      setCurrentQuestionIndex(nextIdx);
+      currentIndexRef.current = nextIdx;
+      if (attemptId) {
+        persistLocalDraft(attemptId);
+        scheduleAutoSave(250);
+      }
     } else {
       // Reached the end of questions -> open confirmation modal
       setShowSubmitModal(true);
@@ -178,14 +553,27 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   };
 
   const handlePrevious = () => {
+    flushActiveQuestionTime(currentQuestion?.id);
     if (currentQuestionIndex > 0) {
-      setCurrentQuestionIndex((prev) => prev - 1);
+      const prevIdx = currentQuestionIndex - 1;
+      setCurrentQuestionIndex(prevIdx);
+      currentIndexRef.current = prevIdx;
+      if (attemptId) {
+        persistLocalDraft(attemptId);
+        scheduleAutoSave(250);
+      }
     }
   };
 
   const handleJumpToQuestion = (index: number) => {
     if (index >= 0 && index < totalQuestions) {
+      flushActiveQuestionTime(currentQuestion?.id);
       setCurrentQuestionIndex(index);
+      currentIndexRef.current = index;
+      if (attemptId) {
+        persistLocalDraft(attemptId);
+        scheduleAutoSave(250);
+      }
     }
   };
 
@@ -193,6 +581,14 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
   const handleSubmitSession = async () => {
     setSubmitting(true);
     setSubmitError(null);
+    if (debounceTimerRef.current) {
+      window.clearTimeout(debounceTimerRef.current);
+    }
+    if (retryTimerRef.current) {
+      window.clearTimeout(retryTimerRef.current);
+    }
+    flushActiveQuestionTime(currentQuestion?.id);
+
     try {
       let activeAttemptId = attemptId;
       if (!activeAttemptId) {
@@ -204,11 +600,24 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
         setAttemptId(activeAttemptId);
       }
 
+      const structuredAnswers: AttemptAnswerItem[] = Object.entries(latestAnswersRef.current)
+        .filter(([, opt]) => Boolean(opt))
+        .map(([qId, selectedOptionId]) => ({
+          questionId: qId,
+          selectedOptionId,
+          ...(timeSpentMsRef.current[qId] !== undefined
+            ? { timeSpentMs: timeSpentMsRef.current[qId] }
+            : {})
+        }));
+
       const result = await submitAttemptApi(activeAttemptId, {
-        answers,
+        answers: structuredAnswers,
         questionIds: questions.map((q) => q.id)
       });
 
+      clearScopedDraft(scopedUserId, activeAttemptId);
+      dirtyQuestionIdsRef.current.clear();
+      setActiveResumeAttempt(null);
       setPersistedResult(result);
       if (result.items) {
         setReviewSummary({
@@ -237,9 +646,12 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
       setTestStage('completed');
 
       if (onCompleteDemo) {
-        onCompleteDemo(answers);
+        onCompleteDemo(latestAnswersRef.current);
       }
     } catch (err) {
+      if (err instanceof ApiClientError && err.code === 'ATTEMPT_EXPIRED') {
+        setAttemptExpiredNotice(err.message);
+      }
       setSubmitError(
         err instanceof Error ? err.message : 'Failed to submit and persist assessment result.'
       );
@@ -288,18 +700,40 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               </p>
             </div>
             <div className="shrink-0 flex flex-col gap-2.5">
-              <Button
-                variant="primary"
-                size="lg"
-                leftIcon={loadingQuestions ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
-                onClick={handleStartTest}
-                disabled={loadingQuestions}
-                className="!bg-violet-700 hover:!bg-violet-800 !text-white shadow-md shadow-violet-200"
-              >
-                {loadingQuestions
-                  ? 'Loading Assessment...'
-                  : `Start Assessment (${questions.length || 30} Items)`}
-              </Button>
+              {activeResumeAttempt ? (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  leftIcon={<PlayCircle className="w-4 h-4" />}
+                  onClick={handleResumeActiveAttempt}
+                  className="!bg-violet-700 hover:!bg-violet-800 !text-white shadow-md shadow-violet-200"
+                >
+                  Resume Assessment ({activeResumeAttempt.progress.answeredCount}/{activeResumeAttempt.totalQuestions})
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  leftIcon={loadingQuestions ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
+                  onClick={handleStartTest}
+                  disabled={loadingQuestions || checkingActiveAttempt}
+                  className="!bg-violet-700 hover:!bg-violet-800 !text-white shadow-md shadow-violet-200"
+                >
+                  {loadingQuestions
+                    ? 'Loading Assessment...'
+                    : `Start Assessment (${questions.length || 30} Items)`}
+                </Button>
+              )}
+              {activeResumeAttempt && (
+                <Button
+                  variant="outline"
+                  size="md"
+                  onClick={handleStartTest}
+                  className="!border-violet-200 !text-violet-800 hover:!bg-violet-50"
+                >
+                  Start New Assessment
+                </Button>
+              )}
               {onNavigateView && (
                 <Button
                   variant="outline"
@@ -313,6 +747,42 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Active In-Progress Attempt Resume Banner */}
+        {activeResumeAttempt && (
+          <div className="rounded-2xl border border-violet-300 bg-violet-50/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-violet-700 text-white text-[11px] font-bold">
+                  In-Progress Session Found
+                </span>
+                <span className="text-xs font-mono text-violet-800">
+                  {activeResumeAttempt.ageGroup === '7-12' ? 'Junior (7–12)' : 'Standard (13+)'}
+                </span>
+              </div>
+              <h3 className="text-base font-bold text-indigo-950">
+                Continue where you left off ({activeResumeAttempt.progress.answeredCount} of {activeResumeAttempt.totalQuestions} answered)
+              </h3>
+              <p className="text-xs text-slate-600">
+                Your original questions, saved responses, and progress are preserved.
+                {activeResumeAttempt.timing.mode === 'assessment_timed' && activeResumeAttempt.timing.remainingMs !== null && (
+                  <span className="font-semibold text-violet-800 ml-1">
+                    Remaining time: {formatCountdownMs(activeResumeAttempt.timing.remainingMs)}
+                  </span>
+                )}
+              </p>
+            </div>
+            <Button
+              variant="primary"
+              size="md"
+              leftIcon={<PlayCircle className="w-4 h-4" />}
+              onClick={handleResumeActiveAttempt}
+              className="!bg-violet-700 hover:!bg-violet-800 !text-white shrink-0"
+            >
+              Resume Assessment
+            </Button>
+          </div>
+        )}
 
         {/* Available & Upcoming Assessment Programs */}
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
@@ -336,7 +806,6 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               type="button"
               onClick={() => {
                 setSelectedAgeGroup('13-plus');
-                loadDraftQuestions('13-plus').catch(() => {});
               }}
               className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
                 selectedAgeGroup === '13-plus'
@@ -361,7 +830,6 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               type="button"
               onClick={() => {
                 setSelectedAgeGroup('7-12');
-                loadDraftQuestions('7-12').catch(() => {});
               }}
               className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
                 selectedAgeGroup === '7-12'
@@ -679,7 +1147,51 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
                 [LIVE DRAFT PREVIEW]
               </span>
             </div>
-            <div className="flex items-center space-x-3">
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Auto-Save Status Indicator */}
+              {saveStatus === 'saving' && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-violet-700 text-[11px] font-semibold">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Saving...
+                </span>
+              )}
+              {saveStatus === 'saved' && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
+                  <CheckCircle2 className="w-3 h-3" />
+                  Progress saved
+                </span>
+              )}
+              {saveStatus === 'offline' && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+                  <WifiOff className="w-3 h-3" />
+                  Offline — changes pending
+                </span>
+              )}
+              {saveStatus === 'error' && (
+                <button
+                  type="button"
+                  onClick={() => { performAutoSave(0).catch(() => {}); }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold hover:bg-rose-100 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Unable to save — retry
+                </button>
+              )}
+
+              {/* Server-Authoritative Countdown Timer (for timed assessments) */}
+              {remainingMs !== null && (
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-mono font-bold ${
+                    remainingMs <= 60000
+                      ? 'bg-rose-50 border-rose-300 text-rose-700'
+                      : 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                  }`}
+                >
+                  <Clock className="w-3 h-3" />
+                  {formatCountdownMs(remainingMs)}
+                </span>
+              )}
+
               <span className="text-slate-600 text-xs font-mono">
                 Answered: <strong className="text-indigo-600">{attemptedCount}</strong> / {totalQuestions}
               </span>
@@ -700,6 +1212,20 @@ export const GeniusTestView: React.FC<GeniusTestViewProps> = ({
               style={{ width: `${progressPercent}%` }}
             />
           </div>
+
+          {attemptExpiredNotice && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+              <span className="font-semibold">{attemptExpiredNotice}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRestartTest}
+                className="!border-rose-300 !text-rose-800"
+              >
+                Return to Assessment Center
+              </Button>
+            </div>
+          )}
 
           {/* Question Jump Palette */}
           <div className="pt-2 border-t border-slate-200/80">

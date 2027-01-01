@@ -11,7 +11,8 @@ import {
   DuplicateQuestionCodeError,
   QuestionValidationError,
   QuestionNotFoundError,
-  DraftAccessForbiddenError
+  DraftAccessForbiddenError,
+  InsufficientQuestionsError
 } from './question.service';
 import { ZodError, type ZodIssue } from 'zod';
 import { RequestWithAuth } from '../auth/auth.middleware';
@@ -60,6 +61,14 @@ function handleControllerError(res: Response, error: unknown): void {
 
   if (error instanceof DraftAccessForbiddenError) {
     sendApiResponse(res, 403, null, {
+      code: error.code,
+      message: error.message
+    });
+    return;
+  }
+
+  if (error instanceof InsufficientQuestionsError) {
+    sendApiResponse(res, 422, null, {
       code: error.code,
       message: error.message
     });
@@ -246,7 +255,18 @@ export async function getCandidateSessionHandler(
       totalQuestions: result.totalQuestions,
       questions: result.questions,
       blueprintBreakdown: result.blueprintBreakdown,
-      isPreviewMode: result.isPreviewMode
+      isPreviewMode: result.isPreviewMode,
+      ...(result.resumed !== undefined ? { resumed: result.resumed } : {}),
+      ...(result.questionContractVersion ? { questionContractVersion: result.questionContractVersion } : {}),
+      ...(result.answers ? { answers: result.answers } : {}),
+      ...(result.lastVisitedQuestionId !== undefined
+        ? { lastVisitedQuestionId: result.lastVisitedQuestionId }
+        : {}),
+      ...(result.lastVisitedQuestionIndex !== undefined
+        ? { lastVisitedQuestionIndex: result.lastVisitedQuestionIndex }
+        : {}),
+      ...(result.saveRevision !== undefined ? { saveRevision: result.saveRevision } : {}),
+      ...(result.timing ? { timing: result.timing } : {})
     });
   } catch (error) {
     handleControllerError(res, error);

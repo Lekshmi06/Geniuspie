@@ -11,17 +11,26 @@ import {
   AGE_GROUP_BLUEPRINTS,
   BlueprintSlotBreakdown,
   QuestionType,
+  QuestionContractVersion,
+  CandidateTypedContent,
   TestSubmissionInput,
+  AttemptAnswerItem,
+  AttemptTimingState,
   createQuestionSchema,
   updateQuestionSchema,
   updateQuestionStatusSchema,
   questionFilterSchema,
   candidateSessionQuerySchema,
-  testSubmissionInputSchema
+  testSubmissionInputSchema,
+  isInteractiveQuestionContent,
+  validateTypedQuestionPayload
 } from '@geniuspie/shared';
 import { Question, IQuestionDocument } from './question.model';
 import {
   createTestAttempt,
+  findReusableActiveAttempt,
+  findAttemptByClientRequestId,
+  buildAttemptTimingState,
   submitAndGenerateResult,
   FullSubmissionEvaluationResult
 } from '../results/result.service';
@@ -60,6 +69,14 @@ export class DraftAccessForbiddenError extends Error {
   }
 }
 
+export class InsufficientQuestionsError extends Error {
+  public readonly code = 'INSUFFICIENT_ELIGIBLE_QUESTIONS';
+  constructor(message = 'No eligible questions found matching the requested assessment criteria and client capabilities.') {
+    super(message);
+    this.name = 'InsufficientQuestionsError';
+  }
+}
+
 /**
  * Normalizes question code to uppercase and trimmed format.
  */
@@ -83,6 +100,23 @@ export async function createQuestion(
   }
 
   const validatedData = parseResult.data;
+  const typedCheck = validateTypedQuestionPayload(
+    (validatedData.questionType as QuestionType | undefined) ||
+      (validatedData.interactionType as QuestionType | undefined),
+    validatedData.questionContent,
+    validatedData.expectedResponse
+  );
+  if (!typedCheck.valid) {
+    throw new QuestionValidationError(
+      typedCheck.errors[0] || 'Question content failed type-specific validation',
+      typedCheck.errors.map((msg) => ({
+        code: 'custom',
+        path: ['questionContent'],
+        message: msg
+      }))
+    );
+  }
+
   const normalizedCode = normalizeQuestionCode(validatedData.questionCode);
 
   const existing = await findQuestionByCode(normalizedCode);
@@ -161,6 +195,36 @@ export async function updateQuestion(
     return null;
   }
 
+  const mergedQuestionType =
+    (validatedData.questionType as QuestionType | undefined) ||
+    (validatedData.interactionType as QuestionType | undefined) ||
+    (existing.questionType as QuestionType | undefined) ||
+    (existing.interactionType as QuestionType | undefined);
+  const mergedContent =
+    validatedData.questionContent !== undefined
+      ? validatedData.questionContent
+      : (existing.questionContent as Record<string, unknown>);
+  const mergedExpected =
+    validatedData.expectedResponse !== undefined
+      ? validatedData.expectedResponse
+      : (existing.expectedResponse as Record<string, unknown>);
+
+  const typedCheck = validateTypedQuestionPayload(
+    mergedQuestionType,
+    mergedContent,
+    mergedExpected
+  );
+  if (!typedCheck.valid) {
+    throw new QuestionValidationError(
+      typedCheck.errors[0] || 'Question update failed type-specific validation',
+      typedCheck.errors.map((msg) => ({
+        code: 'custom',
+        path: ['questionContent'],
+        message: msg
+      }))
+    );
+  }
+
   // If questionCode is being changed, check for uniqueness conflict
   if (
     validatedData.questionCode &&
@@ -224,6 +288,29 @@ export async function updateQuestionStatus(
   }
 
   const { status, reviewNotes } = parseResult.data;
+
+  if (status === 'approved') {
+    const existing = await Question.findById(id).exec();
+    if (!existing) {
+      return null;
+    }
+    const typedCheck = validateTypedQuestionPayload(
+      (existing.questionType as QuestionType | undefined) ||
+        (existing.interactionType as QuestionType | undefined),
+      existing.questionContent as Record<string, unknown>,
+      existing.expectedResponse as Record<string, unknown>
+    );
+    if (!typedCheck.valid) {
+      throw new QuestionValidationError(
+        typedCheck.errors[0] || 'Cannot approve question: content failed type-specific validation',
+        typedCheck.errors.map((msg) => ({
+          code: 'custom',
+          path: ['questionContent'],
+          message: msg
+        }))
+      );
+    }
+  }
 
   const updateFields: Record<string, unknown> = { status };
   if (reviewNotes !== undefined) {
@@ -387,17 +474,162 @@ export function toQuestionDTO(doc: IQuestionDocument): QuestionDTO {
  * Explicitly excludes expectedResponse, scoringReference, reviewNotes,
  * and pedagogical explanations to guarantee assessment integrity.
  */
-export function toCandidateQuestionDTO(doc: IQuestionDocument): CandidateQuestionDTO {
-  const content = (doc.questionContent || {}) as Record<string, unknown>;
-  const rawOptions = (content.options || []) as Array<{ id?: string; text?: string }>;
-  const sanitizedOptions = rawOptions.map((opt, idx) => ({
-    id: opt?.id || `opt_${idx + 1}`,
-    text: opt?.text || ''
+function buildAllowlistedCandidateContent(
+  effectiveType: QuestionType,
+  content: Record<string, unknown>,
+  isInteractive: boolean
+): CandidateTypedContent {
+  const promptText = String(content.promptText || content.prompt || '').trim();
+  const rawOptions = (Array.isArray(content.options) ? content.options : []) as Array<{
+    id?: string;
+    text?: string;
+    label?: string;
+    media?: unknown;
+  }>;
+  const baseOptions = rawOptions.map((opt, idx) => ({
+    id: String(opt?.id || `opt_${idx + 1}`),
+    text: String(opt?.text || opt?.label || '')
   }));
 
-  const promptText = String(content.promptText || content.prompt || doc.instructions || '').trim();
+  if (!isInteractive) {
+    return {
+      type: 'multiple_choice',
+      promptText,
+      options: baseOptions
+    };
+  }
 
-  return {
+  switch (effectiveType) {
+    case 'image_choice':
+      return {
+        type: 'image_choice',
+        promptText,
+        ...(content.stimulusMedia ? { stimulusMedia: content.stimulusMedia as never } : {}),
+        options: rawOptions.map((opt, idx) => ({
+          id: String(opt?.id || `opt_${idx + 1}`),
+          ...(opt?.text ? { text: String(opt.text) } : {}),
+          ...(opt?.label ? { label: String(opt.label) } : {}),
+          media: opt.media as never
+        }))
+      };
+    case 'matrix_pattern':
+      return {
+        type: 'matrix_pattern',
+        promptText,
+        ...(content.matrix ? { matrix: content.matrix as never } : {}),
+        ...(content.stimulusMedia ? { stimulusMedia: content.stimulusMedia as never } : {}),
+        options: rawOptions.map((opt, idx) => ({
+          id: String(opt?.id || `opt_${idx + 1}`),
+          ...(opt?.text ? { text: String(opt.text) } : {}),
+          ...(opt?.media ? { media: opt.media as never } : {})
+        }))
+      };
+    case 'drag_drop_order': {
+      const items = (Array.isArray(content.items) ? content.items : []) as Array<{
+        id?: string;
+        text?: string;
+        media?: unknown;
+      }>;
+      return {
+        type: 'drag_drop_order',
+        promptText,
+        items: items.map((it, idx) => ({
+          id: String(it?.id || `item_${idx + 1}`),
+          text: String(it?.text || ''),
+          ...(it?.media ? { media: it.media as never } : {})
+        })),
+        orientation: content.orientation === 'horizontal' ? 'horizontal' : 'vertical'
+      };
+    }
+    case 'memory_sequence': {
+      const stim = (Array.isArray(content.stimulusItems) ? content.stimulusItems : []) as Array<{
+        id?: string;
+        label?: string;
+        media?: unknown;
+      }>;
+      const pres = (content.presentationConfig || {}) as {
+        displayDurationMs?: number;
+        itemIntervalMs?: number;
+        allowReplay?: boolean;
+      };
+      const recall = (content.recallConfig || {}) as {
+        mode?: 'ordered_sequence' | 'reverse_sequence';
+        candidatePool?: Array<{ id?: string; label?: string; media?: unknown }>;
+      };
+      return {
+        type: 'memory_sequence',
+        promptText,
+        stimulusItems: stim.map((it, idx) => ({
+          id: String(it?.id || `stim_${idx + 1}`),
+          label: String(it?.label || ''),
+          ...(it?.media ? { media: it.media as never } : {})
+        })),
+        presentationConfig: {
+          displayDurationMs: Number(pres.displayDurationMs ?? 3000),
+          ...(pres.itemIntervalMs ? { itemIntervalMs: Number(pres.itemIntervalMs) } : {}),
+          allowReplay: Boolean(pres.allowReplay)
+        },
+        recallConfig: {
+          mode: recall.mode === 'reverse_sequence' ? 'reverse_sequence' : 'ordered_sequence',
+          candidatePool: (Array.isArray(recall.candidatePool) ? recall.candidatePool : []).map(
+            (it, idx) => ({
+              id: String(it?.id || `pool_${idx + 1}`),
+              label: String(it?.label || ''),
+              ...(it?.media ? { media: it.media as never } : {})
+            })
+          )
+        }
+      };
+    }
+    case 'audio_listening': {
+      const pb = (content.playbackConfig || {}) as { maxPlays?: number; autoPlay?: boolean };
+      return {
+        type: 'audio_listening',
+        promptText,
+        audioMedia: content.audioMedia as never,
+        playbackConfig: {
+          maxPlays: Number(pb.maxPlays ?? 2),
+          autoPlay: Boolean(pb.autoPlay)
+        },
+        options: baseOptions
+      };
+    }
+    case 'multiple_choice':
+    default:
+      return {
+        type: 'multiple_choice',
+        promptText,
+        options: baseOptions
+      };
+  }
+}
+
+export function toCandidateQuestionDTO(
+  doc: IQuestionDocument,
+  options?: { contractVersion?: QuestionContractVersion }
+): CandidateQuestionDTO {
+  const contractVersion = options?.contractVersion || 'v1';
+  const content = (doc.questionContent || {}) as Record<string, unknown>;
+  const rawOptions = (content.options || []) as Array<{ id?: string; text?: string; label?: string }>;
+  const sanitizedOptions =
+    rawOptions.length >= 2
+      ? rawOptions.map((opt, idx) => ({
+          id: opt?.id || `opt_${idx + 1}`,
+          text: String(opt?.text || opt?.label || 'Option')
+        }))
+      : [
+          { id: 'legacy_compat_a', text: 'Interactive item (upgrade client)' },
+          { id: 'legacy_compat_b', text: 'Interactive item (upgrade client)' }
+        ];
+
+  const promptText = String(content.promptText || content.prompt || doc.instructions || '').trim();
+  const effectiveType =
+    (doc.questionType as QuestionType) ||
+    (doc.interactionType as unknown as QuestionType) ||
+    'multiple_choice';
+  const isInteractive = isInteractiveQuestionContent(effectiveType, content);
+
+  const baseDto: CandidateQuestionDTO = {
     id: doc._id.toString(),
     questionCode: doc.questionCode,
     title: doc.title,
@@ -407,7 +639,7 @@ export function toCandidateQuestionDTO(doc: IQuestionDocument): CandidateQuestio
     dimension: doc.dimension,
     difficulty: doc.difficulty,
     interactionType: doc.interactionType,
-    questionType: (doc.questionType as QuestionType) || (doc.interactionType as unknown as QuestionType) || undefined,
+    questionType: effectiveType,
     questionContent: {
       promptText,
       options: sanitizedOptions
@@ -418,6 +650,14 @@ export function toCandidateQuestionDTO(doc: IQuestionDocument): CandidateQuestio
       label: g.label
     }))
   };
+
+  if (contractVersion === 'v2') {
+    baseDto.contractVersion = 'v2';
+    baseDto.interactionMode = isInteractive ? 'interactive' : 'legacy_mcq_compat';
+    baseDto.candidateContent = buildAllowlistedCandidateContent(effectiveType, content, isInteractive);
+  }
+
+  return baseDto;
 }
 
 export interface CandidateSessionResult {
@@ -429,6 +669,13 @@ export interface CandidateSessionResult {
   questions: CandidateQuestionDTO[];
   blueprintBreakdown?: BlueprintSlotBreakdown[];
   isPreviewMode: boolean;
+  resumed?: boolean;
+  questionContractVersion?: QuestionContractVersion;
+  answers?: AttemptAnswerItem[];
+  lastVisitedQuestionId?: string;
+  lastVisitedQuestionIndex?: number;
+  saveRevision?: number;
+  timing?: AttemptTimingState;
 }
 
 /**
@@ -540,6 +787,58 @@ export async function getCandidateSessionQuestions(
   const ageGroup: AssessmentAgeGroup = queryParams.ageGroup || '13-plus';
   const blueprint = AGE_GROUP_BLUEPRINTS[ageGroup] || AGE_GROUP_BLUEPRINTS['13-plus'];
   const effectiveLimit = queryParams.limit ?? blueprint.targetCount;
+  const contractVersion: QuestionContractVersion = queryParams.questionContractVersion || 'v1';
+
+  // Idempotency / duplicate-attempt prevention:
+  // 1. If clientRequestId is supplied, return the already-created attempt if present.
+  // 2. If startNew !== true and not previewing drafts, resume an active compatible in-progress attempt.
+  if (candidateId && !isPreviewMode) {
+    const existingByReq = queryParams.clientRequestId
+      ? await findAttemptByClientRequestId(candidateId, queryParams.clientRequestId)
+      : null;
+    const reusableAttempt =
+      existingByReq ||
+      (!queryParams.startNew
+        ? await findReusableActiveAttempt({
+            candidateId,
+            assessmentType: queryParams.assessmentType,
+            ageGroup,
+            questionContractVersion: contractVersion
+          })
+        : null);
+
+    if (reusableAttempt && reusableAttempt.questionIds.length > 0) {
+      const objectIds = reusableAttempt.questionIds.filter((id) => Types.ObjectId.isValid(id));
+      const docs = await Question.find({ _id: { $in: objectIds } }).exec();
+      const docMap = new Map<string, IQuestionDocument>();
+      for (const d of docs) {
+        docMap.set(d._id.toString(), d);
+      }
+      const orderedQuestions = reusableAttempt.questionIds
+        .map((id) => docMap.get(id))
+        .filter((d): d is IQuestionDocument => Boolean(d))
+        .map((d) => toCandidateQuestionDTO(d, { contractVersion: reusableAttempt.questionContractVersion || contractVersion }));
+
+      if (orderedQuestions.length === reusableAttempt.questionIds.length) {
+        return {
+          attemptId: reusableAttempt.attemptId,
+          ageGroup: reusableAttempt.ageGroup,
+          themeVariant: reusableAttempt.themeVariant,
+          totalQuestions: orderedQuestions.length,
+          total: orderedQuestions.length,
+          questions: orderedQuestions,
+          isPreviewMode: false,
+          resumed: true,
+          questionContractVersion: reusableAttempt.questionContractVersion || contractVersion,
+          answers: reusableAttempt.answers,
+          lastVisitedQuestionId: reusableAttempt.lastVisitedQuestionId,
+          lastVisitedQuestionIndex: reusableAttempt.lastVisitedQuestionIndex,
+          saveRevision: reusableAttempt.saveRevision ?? 0,
+          timing: buildAttemptTimingState(reusableAttempt)
+        };
+      }
+    }
+  }
 
   const baseQuery: Record<string, unknown> = {};
 
@@ -558,6 +857,34 @@ export async function getCandidateSessionQuestions(
   const selectedQuestions: IQuestionDocument[] = [];
   const selectedIds = new Set<string>();
   const blueprintBreakdown: BlueprintSlotBreakdown[] = [];
+
+  const supportedTypesSet = queryParams.supportedTypes
+    ? new Set<QuestionType>(queryParams.supportedTypes)
+    : null;
+  const isClientCompatible = (doc: IQuestionDocument): boolean => {
+    const content = (doc.questionContent || {}) as Record<string, unknown>;
+    const effType = ((doc.questionType || doc.interactionType) as QuestionType) || 'multiple_choice';
+    const interactive = isInteractiveQuestionContent(effType, content);
+
+    // Legacy v1 clients without supportedTypes only receive legacy-compatible MCQ items
+    if (contractVersion === 'v1' && !supportedTypesSet) {
+      return !interactive;
+    }
+
+    // Do not serve unactivated interactive sequence/recall types in production until Step 5 scoring is active
+    if (
+      process.env.NODE_ENV === 'production' &&
+      interactive &&
+      (effType === 'drag_drop_order' || effType === 'memory_sequence')
+    ) {
+      return false;
+    }
+
+    if (supportedTypesSet && !supportedTypesSet.has(effType)) {
+      return false;
+    }
+    return true;
+  };
 
   // Age group overlap condition: minAge <= blueprint.maxAge && maxAge >= blueprint.minAge
   const ageOverlapElemMatch = {
@@ -602,7 +929,7 @@ export async function getCandidateSessionQuestions(
       ]
     };
 
-    const matching = await Question.find(slotQuery).exec();
+    const matching = (await Question.find(slotQuery).exec()).filter(isClientCompatible);
     const randomized = shuffleArray(matching);
     const chosen = randomized.slice(0, quota);
 
@@ -650,7 +977,7 @@ export async function getCandidateSessionQuestions(
       backfillPool = backfillPool.concat(genericPool);
     }
 
-    const randomizedBackfill = shuffleArray(backfillPool);
+    const randomizedBackfill = shuffleArray(backfillPool.filter(isClientCompatible));
     const backfilledQuestions = randomizedBackfill.slice(0, remainingNeeded);
 
     for (const q of backfilledQuestions) {
@@ -659,14 +986,25 @@ export async function getCandidateSessionQuestions(
     }
   }
 
-  const candidateQuestions = selectedQuestions.map(toCandidateQuestionDTO);
+  const candidateQuestions = selectedQuestions.map((q) =>
+    toCandidateQuestionDTO(q, { contractVersion })
+  );
+
+  if (candidateQuestions.length === 0) {
+    throw new InsufficientQuestionsError();
+  }
 
   // Persist a new TestAttempt record for this assembled session
   const attempt = await createTestAttempt({
     ageGroup,
     themeVariant: blueprint.themeVariant,
     questionIds: candidateQuestions.map((q) => q.id),
-    candidateId
+    candidateId,
+    assessmentType: queryParams.assessmentType,
+    questionContractVersion: contractVersion,
+    supportedTypes: queryParams.supportedTypes,
+    clientRequestId: queryParams.clientRequestId,
+    timeLimitMs: queryParams.timeLimitMs
   });
 
   return {
@@ -677,7 +1015,13 @@ export async function getCandidateSessionQuestions(
     total: candidateQuestions.length,
     questions: candidateQuestions,
     blueprintBreakdown,
-    isPreviewMode
+    isPreviewMode,
+    resumed: false,
+    questionContractVersion: contractVersion,
+    answers: [],
+    lastVisitedQuestionIndex: 0,
+    saveRevision: attempt.saveRevision ?? 0,
+    timing: buildAttemptTimingState(attempt)
   };
 }
 

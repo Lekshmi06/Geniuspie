@@ -32,7 +32,11 @@ import type {
   TestReviewSummary,
   CreatePreTestIntakeInput,
   PreTestIntakeDTO,
-  DiagnosticReportDTO
+  DiagnosticReportDTO,
+  AttemptAnswerItem,
+  AttemptTimingState,
+  ResumeAttemptDTO,
+  SaveAttemptAnswersResponseDTO
 } from '@geniuspie/shared';
 
 const AUTH_TOKEN_STORAGE_KEY = 'geniuspie_auth_token';
@@ -672,6 +676,13 @@ export interface CandidateSessionResponse {
   totalQuestions: number;
   questions: CandidateQuestionDTO[];
   isPreviewMode?: boolean;
+  resumed?: boolean;
+  questionContractVersion?: 'v1' | 'v2';
+  answers?: AttemptAnswerItem[];
+  lastVisitedQuestionId?: string;
+  lastVisitedQuestionIndex?: number;
+  saveRevision?: number;
+  timing?: AttemptTimingState;
 }
 
 export async function startCandidateSession(params: {
@@ -679,19 +690,61 @@ export async function startCandidateSession(params: {
   previewDrafts?: boolean;
   codePrefix?: string;
   limit?: number;
+  startNew?: boolean;
+  clientRequestId?: string;
+  timeLimitMs?: number;
 }): Promise<CandidateSessionResponse> {
   const qs = new URLSearchParams();
   if (params.ageGroup) qs.set('ageGroup', params.ageGroup);
   if (params.previewDrafts) qs.set('previewDrafts', 'true');
   if (params.codePrefix) qs.set('codePrefix', params.codePrefix);
   if (params.limit) qs.set('limit', String(params.limit));
+  if (params.startNew) qs.set('startNew', 'true');
+  if (params.clientRequestId) qs.set('clientRequestId', params.clientRequestId);
+  if (params.timeLimitMs) qs.set('timeLimitMs', String(params.timeLimitMs));
   return apiRequest<CandidateSessionResponse>(`/questions/candidate-session?${qs.toString()}`);
+}
+
+export async function fetchActiveAttempt(params?: {
+  assessmentType?: string;
+  ageGroup?: '7-12' | '13-plus';
+}): Promise<{ activeAttempt: ResumeAttemptDTO | null }> {
+  const qs = new URLSearchParams();
+  if (params?.assessmentType) qs.set('assessmentType', params.assessmentType);
+  if (params?.ageGroup) qs.set('ageGroup', params.ageGroup);
+  const query = qs.toString();
+  return apiRequest<{ activeAttempt: ResumeAttemptDTO | null }>(
+    `/attempts/active${query ? `?${query}` : ''}`
+  );
+}
+
+export async function fetchAttemptById(attemptId: string): Promise<ResumeAttemptDTO> {
+  return apiRequest<ResumeAttemptDTO>(`/attempts/${encodeURIComponent(attemptId)}`);
+}
+
+export async function saveAttemptAnswersApi(
+  attemptId: string,
+  payload: {
+    answers?: AttemptAnswerItem | AttemptAnswerItem[];
+    lastVisitedQuestionId?: string;
+    lastVisitedQuestionIndex?: number;
+    expectedRevision?: number;
+    clientSequence?: number;
+  }
+): Promise<SaveAttemptAnswersResponseDTO> {
+  return apiRequest<SaveAttemptAnswersResponseDTO>(
+    `/attempts/${encodeURIComponent(attemptId)}/answers`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    }
+  );
 }
 
 export async function submitAttemptApi(
   attemptId: string,
   payload: {
-    answers: Record<string, string>;
+    answers: AttemptAnswerItem[] | Record<string, string>;
     questionIds: string[];
   }
 ): Promise<AssessmentResultDTO & { items?: TestReviewSummary['items'] }> {

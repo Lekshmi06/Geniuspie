@@ -5,12 +5,16 @@ import { submitAttemptInputSchema } from '@geniuspie/shared';
 import {
   saveAttemptAnswers,
   submitAndGenerateResult,
+  getActiveAttemptForUser,
+  getAttemptByIdForUser,
   getAssessmentResultByAttemptId,
   getAssessmentResultHistoryForUser,
   getLatestAssessmentResultForUser,
   AttemptNotFoundError,
   AttemptAlreadySubmittedError,
-  ResultNotFoundError
+  AttemptExpiredError,
+  ResultNotFoundError,
+  AssignedQuestionMissingError
 } from './result.service';
 import { formatZodError, sendApiResponse } from '../questions/response.helper';
 import { QuestionValidationError, DraftAccessForbiddenError } from '../questions/question.service';
@@ -48,7 +52,7 @@ function handleResultControllerError(res: Response, error: unknown): void {
     return;
   }
 
-  if (error instanceof ResultNotFoundError) {
+  if (error instanceof ResultNotFoundError || error instanceof AssignedQuestionMissingError) {
     sendApiResponse(res, 404, null, {
       code: error.code,
       message: error.message
@@ -56,7 +60,7 @@ function handleResultControllerError(res: Response, error: unknown): void {
     return;
   }
 
-  if (error instanceof AttemptAlreadySubmittedError) {
+  if (error instanceof AttemptAlreadySubmittedError || error instanceof AttemptExpiredError) {
     sendApiResponse(res, 409, null, {
       code: error.code,
       message: error.message
@@ -77,6 +81,81 @@ function handleResultControllerError(res: Response, error: unknown): void {
     code: 'INTERNAL_SERVER_ERROR',
     message: 'An unexpected error occurred while processing the attempt or result.'
   });
+}
+
+/**
+ * GET /api/v1/attempts/active
+ * Discovers an active in-progress attempt for the authenticated candidate.
+ */
+export async function getActiveAttemptHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const userId = getVerifiedUserId(req, res);
+    if (!userId) return;
+
+    const assessmentType =
+      typeof req.query['assessmentType'] === 'string'
+        ? req.query['assessmentType'].trim()
+        : undefined;
+    const ageGroupRaw =
+      typeof req.query['ageGroup'] === 'string' ? req.query['ageGroup'].trim() : undefined;
+    const ageGroup =
+      ageGroupRaw === '7-12' || ageGroupRaw === '13-plus' ? ageGroupRaw : undefined;
+    const contractRaw =
+      typeof req.query['questionContractVersion'] === 'string'
+        ? req.query['questionContractVersion'].trim()
+        : undefined;
+    const questionContractVersion =
+      contractRaw === 'v1' || contractRaw === 'v2' ? contractRaw : undefined;
+
+    const activeAttempt = await getActiveAttemptForUser(userId, {
+      assessmentType,
+      ageGroup,
+      questionContractVersion
+    });
+    sendApiResponse(res, 200, { activeAttempt });
+  } catch (error) {
+    handleResultControllerError(res, error);
+  }
+}
+
+/**
+ * GET /api/v1/attempts/:attemptId
+ * Restores full attempt state (questions in original order, saved answers, timing) for the owner.
+ */
+export async function getAttemptByIdHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const userId = getVerifiedUserId(req, res);
+    if (!userId) return;
+
+    const attemptId = req.params['attemptId'];
+    if (!attemptId) {
+      sendApiResponse(res, 400, null, {
+        code: 'BAD_REQUEST',
+        message: 'attemptId parameter is required.'
+      });
+      return;
+    }
+
+    const contractRaw =
+      typeof req.query['questionContractVersion'] === 'string'
+        ? req.query['questionContractVersion'].trim()
+        : undefined;
+    const questionContractVersion =
+      contractRaw === 'v1' || contractRaw === 'v2' ? contractRaw : undefined;
+
+    const attempt = await getAttemptByIdForUser(attemptId, userId, {
+      questionContractVersion
+    });
+    sendApiResponse(res, 200, attempt);
+  } catch (error) {
+    handleResultControllerError(res, error);
+  }
 }
 
 /**

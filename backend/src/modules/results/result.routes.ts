@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { requireAuth } from '../auth/auth.middleware';
 import {
+  getActiveAttemptHandler,
+  getAttemptByIdHandler,
   saveAttemptAnswersHandler,
   submitAttemptHandler,
   getAssessmentResultHandler,
@@ -10,6 +12,8 @@ import {
 
 export const attemptsRouter = Router();
 attemptsRouter.use(requireAuth);
+attemptsRouter.get('/active', getActiveAttemptHandler);
+attemptsRouter.get('/:attemptId', getAttemptByIdHandler);
 attemptsRouter.patch('/:attemptId/answers', saveAttemptAnswersHandler);
 attemptsRouter.post('/:attemptId/submit', submitAttemptHandler);
 
